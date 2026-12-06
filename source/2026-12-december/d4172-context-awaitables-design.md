@@ -1,6 +1,6 @@
 ---
 title: "ContextAwaitable for Coroutine-Native Byte-Oriented I/O"
-document: P4172R3
+document: P4172R2
 date: 2026-12-06
 intent: info
 audience: LEWG
@@ -14,23 +14,19 @@ reply-to:
 
 This paper documents the design rationale for the _ContextAwaitable_ protocol and its unified `work` / `chain` execution layer.
 
-[P4003R5](https://isocpp.org/files/papers/P4003R5.pdf) proposes the normative vocabulary: _ContextAwaitable_, _ContextRunnable_, `await_context`, `Executor`, `execution_context`, `work_node`, `work_item`, `work_queue`, `coro_chain`, `chain_state`, `root_promise_base`, and `root_work_base`. This paper is the companion design record. It explains why each facility exists, what alternatives were tested, how domain constraints shaped the design, and how the model works alongside `std::execution` and existing callback-driven systems.
+[P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) proposes the normative vocabulary: _ContextAwaitable_, _ContextRunnable_, `await_context`, `Executor`, `execution_context`, `work_node`, `work_item`, `work_queue`, `coro_chain`, `chain_state`, `root_promise_base`, and `root_work_base`. This paper is the companion design record. It explains why each facility exists, what alternatives were tested, how domain constraints shaped the design, and how the model works alongside `std::execution` and existing callback-driven systems.
 
-Read P4003R5 first for the specification; read this paper when you need the design audit trail.
+Read P4003R4 first for the specification; read this paper when you need the design audit trail.
 
 ---
 
 ## Revision History
 
-### R3: December 2026
+### R2: December 2026
 
 * Aligned protocol names with Capy: `_IoAwaitable_` to `_ContextAwaitable_`, `_IoRunnable_` to `_ContextRunnable_`, `io_env` to `await_context`, `io_awaitable_promise_base` to `context_awaitable_promise_base`, and `get_cached_frame_allocator` / `set_cached_frame_allocator` to `get_current_frame_allocator` / `set_current_frame_allocator`.
 * Replaced `continuation` in Section 5.3 with the unified `work` and `chain` layer (`work_node`, `work_item`, `work_queue`, `coro_chain`, `chain_state`, `root_promise_base`, `root_work_base`), and updated `Executor` to `dispatch(coro_chain&&)` and `post(work_item&&)`.
 * Moved Disclosure to the end, removed References, replaced footnote citations with inline links, and compressed prose for ESL readers.
-
-### R2: April 2026 (post-Croydon mailing)
-
-* Companion paper split from P4003R2 to carry design rationale, alternatives, and appendices.
 
 ### R1: May 2026 (pre-Brno mailing)
 
@@ -44,13 +40,13 @@ Read P4003R5 first for the specification; read this paper when you need the desi
 
 ## 1. Introduction
 
-The [Network Endeavor](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r0.pdf) ([P4100R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r0.pdf)) is a series of papers for coroutine-native I/O in C++. This paper records the design decisions behind [P4003R5](https://isocpp.org/files/papers/P4003R5.pdf), implemented in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio).
+The [Network Endeavor](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r0.pdf) ([P4100R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r0.pdf)) is a series of papers for coroutine-native I/O in C++. This paper records the design decisions behind [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), implemented in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio).
 
 ---
 
 ## 2. Why Standardize
 
-[P4003R5](https://isocpp.org/files/papers/P4003R5.pdf) proposes a **narrow waist**: agreement on how coroutine tasks start, suspend with an execution environment, cancel, allocate frames, and queue work safely. It does not standardize sockets, TLS, DNS, or buffer sequences. It gives higher layers a shared foundation so libraries compose across vendors.
+[P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) proposes a **narrow waist**: agreement on how coroutine tasks start, suspend with an execution environment, cancel, allocate frames, and queue work safely. It does not standardize sockets, TLS, DNS, or buffer sequences. It gives higher layers a shared foundation so libraries compose across vendors.
 
 Without a shared waist, every library invents its own task type and environment. An HTTP framework built on one model cannot compose with database drivers or RPC stacks built on another. Wrong vocabulary also hardens quickly: threading `allocator_arg_t` through every public coroutine signature is hard to undo once shipped (Section 8.1).
 
@@ -502,11 +498,11 @@ This design was built bottom-up in [Capy](https://github.com/cppalliance/capy) a
 
 ### 11.2 Decision Record
 
-- **Two-argument `await_suspend(coroutine_handle<>, await_context const*)`** ([P4003R5](https://isocpp.org/files/papers/P4003R5.pdf) Section 4.2): Catches protocol mismatches at compile time. *Revisit if* the language adds static awaitable-promise checking without a custom signature.
+- **Two-argument `await_suspend(coroutine_handle<>, await_context const*)`** ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Section 4.2): Catches protocol mismatches at compile time. *Revisit if* the language adds static awaitable-promise checking without a custom signature.
 - **Out-of-band frame allocator propagation** (Section 8): Keeps coroutine signatures clean. *Revisit if* the language passes allocator context to `operator new` directly.
-- **Type-erased `executor_ref` and `work_item`/`coro_chain`** ([P4003R5](https://isocpp.org/files/papers/P4003R5.pdf) Section 4.3): Keeps `task<T>` at one template parameter and guarantees RAII chain teardown and mixed reactor queues. *Revisit if* vtable dispatch proves measurable against I/O latency.
-- **`await_context const*` pointer** ([P4003R5](https://isocpp.org/files/papers/P4003R5.pdf) Section 4.1): Makes borrowed ownership explicit.
-- **`execution_context` base class** ([P4003R5](https://isocpp.org/files/papers/P4003R5.pdf) Section 4.4): Gives RTTI-free per-context service singletons, two-phase reverse-creation shutdown, and the `is_shutdown()` signal for in-place chain teardown.
+- **Type-erased `executor_ref` and `work_item`/`coro_chain`** ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Section 4.3): Keeps `task<T>` at one template parameter and guarantees RAII chain teardown and mixed reactor queues. *Revisit if* vtable dispatch proves measurable against I/O latency.
+- **`await_context const*` pointer** ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Section 4.1): Makes borrowed ownership explicit.
+- **`execution_context` base class** ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Section 4.4): Gives RTTI-free per-context service singletons, two-phase reverse-creation shutdown, and the `is_shutdown()` signal for in-place chain teardown.
 
 ### 11.3 Domain Coverage
 

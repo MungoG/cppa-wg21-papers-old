@@ -1,6 +1,6 @@
 ---
 title: "A Minimal Coroutine Execution Model"
-document: P4003R5
+document: P4003R4
 date: 2026-12-06
 intent: ask
 audience: LEWG
@@ -22,18 +22,13 @@ The _ContextAwaitable_ protocol delivers three things at every suspension point:
 
 ## Revision History
 
-### R5: December 2026
+### R4: December 2026
 
 * Renamed protocol symbols to match Capy: `_IoAwaitable_` to `_ContextAwaitable_`, `_IoRunnable_` to `_ContextRunnable_`, `io_env` to `await_context`, `io_awaitable_promise_base` to `context_awaitable_promise_base`, `get_cached_frame_allocator` / `set_cached_frame_allocator` to `get_current_frame_allocator` / `set_current_frame_allocator`, and `get_io_executor` to `get_context_executor`.
 * Replaced `continuation` with the unified `work` and `chain` hierarchy (`work_node`, `work_item`, `work_queue`, `coro_chain`, `chain_state`, `root_promise_base`, and `root_work_base`).
 * Updated `Executor` to `dispatch(coro_chain&&)` and `post(work_item&&)` so coroutines, native I/O operations, senders, and callbacks share one queue and RAII teardown model.
-* Added non-coroutine callback compatibility (such as Boost.Asio and BDE) alongside `std::execution` sender interoperability, citing P4126 for `frame_cb` standardization.
-* Moved Disclosure to the end, removed Suggested Straw Poll and References, switched to inline hyperlinks with minimal parentheticals, and compressed the text for ESL readers.
-
-### R4: July 2026 (post-Brno mailing)
-
-* Added Section 7 "One Operation Type Satisfies Both Protocols": the _AwaitableSender_ concept and `awaitable_sender_base` mixin prototyped in Capy.
-* Rewrote Abstract and expanded Sections 2-6 and Conclusion with specific cross-references.
+* Added Section 7 "One Operation Type Satisfies Both Protocols - Senders and Callbacks": the _AwaitableSender_ concept and `awaitable_sender_base` mixin prototyped in Capy, plus non-coroutine callback compatibility (such as Boost.Asio and BDE), citing P4126 for `frame_cb` standardization.
+* Rewrote Abstract and Conclusion, updated Sections 2-6 with specific cross-references, moved Disclosure to the end, removed Suggested Straw Poll and References, switched to inline hyperlinks with minimal parentheticals, and compressed the text for ESL readers.
 
 ### R3: May 2026 (pre-Brno mailing)
 
@@ -419,7 +414,7 @@ auto result = co_await when_any(std::move(reads));
 
 ### 5.1 Structured Scopes Build on `work` and `chain`
 
-Fire-and-forget `run_async(ex)(task())` is only the synchronous `main()` boundary (like `sync_wait`; see [P4035R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r0.pdf)). Dynamic structured concurrency primitives such as `counting_scope` build directly on `root_work_base`, `coro_chain`, `await_context`, and `Executor::post(work_item&&)` - with zero trampoline coroutine frames, automatic `stop_token` propagation, and root-downward unwinding on shutdown (see the companion design paper P4172R3 Section 7.3 for a complete `counting_scope` implementation).
+Fire-and-forget `run_async(ex)(task())` is only the synchronous `main()` boundary (like `sync_wait`; see [P4035R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r0.pdf)). Dynamic structured concurrency primitives such as `counting_scope` build directly on `root_work_base`, `coro_chain`, `await_context`, and `Executor::post(work_item&&)` - with zero trampoline coroutine frames, automatic `stop_token` propagation, and root-downward unwinding on shutdown (see the companion design paper P4172R2 Section 7.3 for a complete `counting_scope` implementation).
 
 ---
 
