@@ -1,7 +1,7 @@
 ---
 title: "The Sender Sub-Language For Beginners"
 document: P4014R3
-date: 2026-05-01
+date: 2026-12-07
 intent: info
 audience: LEWG
 reply-to:
@@ -11,15 +11,20 @@ reply-to:
 
 ## Abstract
 
-Every sender algorithm in C++26 - all thirty - explained, demonstrated, and mapped to its plain-C++ equivalent.
-
-This paper is a progressive tutorial. It introduces every sender algorithm in C++26<sup>[1]</sup>, one at a time, from the simplest to the most complex. Each algorithm is defined, demonstrated in a working example, and explained. After the explanation, the equivalent C++ program appears without commentary - the equivalents compute the same results but do not preserve concurrency or execution context semantics. The theoretical foundations are presented first - the lambda calculus, continuation-passing style, and monadic composition that give the Sub-Language its structure - followed by the algorithms themselves, grouped by function and ordered by escalating complexity. The final sections cover the `task` coroutine type ([P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html), "Add a Coroutine Task Type")<sup>[2]</sup> and the composition patterns that emerge when senders and coroutines interleave.
+This paper explains, demonstrates, and maps every sender algorithm in C++26 - all thirty - to its plain C++ equivalent, for beginners, followed by its theoretical foundations, the `task` coroutine, 2026 interface refinements, four-layer compositions, real-world examples, and coroutine networking bridges.
 
 The author dedicates all original content in this paper to the public domain under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). It may be freely reused as the basis of tutorials, documentation, and other teaching materials.
 
 ---
 
 ## Revision History
+
+### R3: December 2026
+
+- Moved Disclosure to the end, replaced footnote references with inline links, and removed the References section.
+- Updated Section 11 (`task`) for 2026 C++26 and C++29 developments: [P4453R1](https://isocpp.org/files/papers/P4453R1.html) (`get_scheduler_allocator`), [P3927R2](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3927r2.html) (`task_scheduler` parallel `bulk`), [P3950R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3950r1.pdf) and [P4282R3](https://isocpp.org/files/papers/P4282R3.pdf) (`co_return with_error` and `with_stopped`), Croydon/Brno LWG fixes, symmetric transfer limits, and multi-layer allocator trade-offs.
+- Updated Sections 9, 10, 12, and 13 for [P4470R1](https://isocpp.org/files/papers/P4470R1.html) (`<execution_policy>`), [P3296R6](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3296r6.html) (`let_async_scope`), [P3955R2](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3955r2.pdf), [P4329R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4329r0.pdf) (`variant_sender`), [P4320R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4320r1.pdf) (`sequence`), [P3826R5](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3826r5.html), [P4154R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4154r0.html) (`sender_tag`), and added Section 13.3 covering [P4223R2](https://isocpp.org/files/papers/P4223R2.html), [D4481R0](https://isocpp.org/files/papers/D4481R0.html), [D4482R0](https://isocpp.org/files/papers/D4482R0.html), and the coroutine bridge in [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf).
+- Mechanical prose cleanup preserving the tutorial's structure and tone.
 
 ### R2: May 2026 (pre-Brno mailing)
 
@@ -41,43 +46,29 @@ The author dedicates all original content in this paper to the public domain und
 
 ---
 
-## 1. Disclosure
+## 1. Theoretical Foundations
 
-The author provides information and serves at the pleasure of the committee.
+This section is optional. Readers who prefer to learn by example may skip to Section 2 and return here when the theoretical connections become interesting.
 
-Falco developed and maintains [Capy](https://github.com/cppalliance/capy)<sup>[3]</sup> and [Corosio](https://github.com/cppalliance/corosio)<sup>[4]</sup> and believes coroutine-native I/O is a practical foundation for networking in C++.
+The Sender Sub-Language is not merely a fluent API. It is continuation-passing style expressed as composable value types, drawing on techniques refined across four decades of programming language research. Understanding where the pieces come from makes the tutorial that follows easier to absorb.
 
-Coroutine-native I/O and `std::execution` are complementary. Each serves the domain where its design choices pay off.
+### 1.1 Continuations and CPS
 
-All original content in this paper is dedicated to the public domain under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). This dedication does not affect the non-exclusive rights already granted to ISO/IEC and INCITS through the author's participation in standards development. Anyone may freely reuse, adapt, or republish this material - in whole or in part - as tutorials, documentation, or other teaching materials, with or without attribution.
+The [Lambda Papers](https://en.wikisource.org/wiki/Lambda_Papers) (Steele and Sussman, 1975-1980) formalized continuation-passing style: Every function receives an explicit continuation representing "what happens next." Instead of returning a value to its caller, a function passes its result forward into the continuation. The sender protocol works the same way. `connect(sndr, rcvr)` reifies the continuation - it binds a sender to its receiver, producing an operation state that holds the entire work graph as a concrete type. `start(op)` evaluates it.
 
-This paper asks for nothing.
+Gordon Plotkin's 1975 paper on [call-by-value lambda calculus](<https://doi.org/10.1016/0304-3975(75)90017-1>) established that CPS makes evaluation order explicit in the term structure. This is why optimizing compilers - [SML/NJ](https://www.smlnj.org/), [Chicken Scheme](https://www.call-cc.org/) - use CPS as their intermediate representation, why [GHC](https://www.haskell.org/ghc/) uses a closely related continuation-based model in its STG machine, and why the Sender Sub-Language can build non-allocating pipelines and compile-time work graphs.
 
----
+### 1.2 Monads
 
-## 2. Theoretical Foundations
+Eugenio Moggi's 1991 paper ["Notions of Computation and Monads"](<https://doi.org/10.1016/0890-5401(91)90052-4>) showed that monads structure computation with effects (see also [Milewski](https://github.com/hmemcpy/milewski-ctfp-pdf) for an accessible treatment). Two operations are sufficient: `return` (lift a value into the computational context) and `bind` (sequence one computation into the next). In the Sender Sub-Language, `just(x)` is monadic return and `let_value(f)` is monadic bind. `then(f)` is the functor lift - `fmap` - a specialization where the function returns a plain value rather than a new sender.
 
-This section is optional. Readers who prefer to learn by example may skip to Section 3 and return here when the theoretical connections become interesting.
+### 1.3 Delimited Continuations and Algebraic Effects
 
-The Sender Sub-Language is not merely a fluent API. It is continuation-passing style expressed as composable value types, drawing on techniques refined across four decades of programming language research<sup>[5]</sup><sup>[6]</sup>. Understanding where the pieces come from makes the tutorial that follows easier to absorb.
+Olivier Danvy and Andrzej Filinski's 1990 paper ["Abstracting Control"](https://doi.org/10.1145/91556.91622) introduced delimited continuations and the shift/reset operators, enabling multiple effect channels within a single computation. The sender three-channel model - `set_value`, `set_error`, `set_stopped` - applies the algebraic-effects pattern with a fixed channel set. Each channel serves a distinct semantic role, and the composition algebra dispatches on which channel a result arrives on.
 
-### 2.1 Continuations and CPS
+Timothy Griffin's 1990 paper ["A Formulae-as-Types Notion of Control"](https://doi.org/10.1145/96709.96714) connected control operators to type systems. The sender completion signatures - the type-level declaration of which channels a sender may complete on and with what argument types - are this connection made concrete in C++.
 
-The [Lambda Papers](https://en.wikisource.org/wiki/Lambda_Papers)<sup>[5]</sup> (Steele and Sussman, 1975-1980) formalized continuation-passing style: Every function receives an explicit continuation representing "what happens next." Instead of returning a value to its caller, a function passes its result forward into the continuation. The sender protocol works the same way. `connect(sndr, rcvr)` reifies the continuation - it binds a sender to its receiver, producing an operation state that holds the entire work graph as a concrete type. `start(op)` evaluates it.
-
-Gordon Plotkin's 1975 paper on [call-by-value lambda calculus](<https://doi.org/10.1016/0304-3975(75)90017-1>)<sup>[7]</sup> established that CPS makes evaluation order explicit in the term structure. This is why optimizing compilers - [SML/NJ](https://www.smlnj.org/)<sup>[8]</sup>, [Chicken Scheme](https://www.call-cc.org/)<sup>[9]</sup> - use CPS as their intermediate representation, why [GHC](https://www.haskell.org/ghc/)<sup>[10]</sup> uses a closely related continuation-based model in its STG machine, and why the Sender Sub-Language can build zero-allocation pipelines and compile-time work graphs.
-
-### 2.2 Monads
-
-Eugenio Moggi's 1991 paper ["Notions of Computation and Monads"](<https://doi.org/10.1016/0890-5401(91)90052-4>)<sup>[6]</sup> showed that monads structure computation with effects (see also Milewski<sup>[11]</sup> for an accessible treatment). Two operations are sufficient: `return` (lift a value into the computational context) and `bind` (sequence one computation into the next). In the Sender Sub-Language, `just(x)` is monadic return and `let_value(f)` is monadic bind. `then(f)` is the functor lift - `fmap` - a specialization where the function returns a plain value rather than a new sender.
-
-### 2.3 Delimited Continuations and Algebraic Effects
-
-Olivier Danvy and Andrzej Filinski's 1990 paper ["Abstracting Control"](https://doi.org/10.1145/91556.91622)<sup>[12]</sup> introduced delimited continuations and the shift/reset operators, enabling multiple effect channels within a single computation. The sender three-channel model - `set_value`, `set_error`, `set_stopped` - applies the algebraic-effects pattern with a fixed channel set. Each channel carries a distinct semantic role, and the composition algebra dispatches on which channel a result arrives on.
-
-Timothy Griffin's 1990 paper ["A Formulae-as-Types Notion of Control"](https://doi.org/10.1145/96709.96714)<sup>[13]</sup> connected control operators to type systems. The sender completion signatures - the type-level declaration of which channels a sender may complete on and with what argument types - are this connection made concrete in C++.
-
-### 2.4 The Mapping
+### 1.4 The Mapping
 
 | Sender concept                            | Theoretical origin                          |
 | ----------------------------------------- | ------------------------------------------- |
@@ -95,19 +86,19 @@ Timothy Griffin's 1990 paper ["A Formulae-as-Types Notion of Control"](https://d
 | Async scopes                              | Region-based lifetimes                      |
 | `bulk` family                             | Data-parallel map                           |
 
-The names are not arbitrary. The P2300R0 authors chose them with care, and the choices reflect genuine scholarship. `just` echoes Haskell's<sup>[14]</sup> `Just`. `let_value` mirrors monadic bind. The three completion channels form a closed effect algebra. The framework is grounded in real theory, and the theory is worth knowing before the tutorial begins.
+The names are not arbitrary. The P2300R0 authors chose them with care, and the choices reflect genuine scholarship. `just` echoes [Haskell](https://www.haskell.org/onlinereport/haskell2010/)'s `Just`. `let_value` mirrors monadic bind. The three completion channels form a closed effect algebra. The framework is grounded in real theory, and the theory is worth knowing before the tutorial begins.
 
 ---
 
-## 3. Value Lifting
+## 2. Value Lifting
 
-The simplest sender algorithms place a value into the pipeline and let it carry forward. Nothing is computed, nothing is fetched. The value is already known, and these algorithms welcome it into the sender world.
+The simplest sender algorithms place a value into the pipeline and pass it forward. Nothing is computed, nothing is fetched. The value is already known, and these algorithms welcome it into the sender world.
 
-**Theory:** In Moggi's framework<sup>[6]</sup>, this is the unit of the monad - the natural transformation eta : Id -> T that lifts a plain value into a computational context without performing any effect. The sender completion type is a three-way coproduct - Value + Error + Stopped - and each `just` variant is the monadic unit composed with a different coproduct injection. `just` injects into the value summand, `just_error` into the error summand, `just_stopped` into the stopped summand. The construction is the same; only the target channel differs.
+**Theory:** In [Moggi's framework](<https://doi.org/10.1016/0890-5401(91)90052-4>), this is the unit of the monad - the natural transformation eta : Id -> T that lifts a plain value into a computational context without performing any effect. The sender completion type is a three-way coproduct - Value + Error + Stopped - and each `just` variant is the monadic unit composed with a different coproduct injection. `just` injects into the value summand, `just_error` into the error summand, `just_stopped` into the stopped summand. The construction is the same; only the target channel differs.
 
-### 3.1 `just`
+### 2.1 `just`
 
-`just(vs...)` creates a sender that completes immediately with the given values on the value channel, where `vs...` are the values to carry forward.
+`just(vs...)` creates a sender that completes immediately with the given values on the value channel, where `vs...` are the values to pass forward.
 
 ```cpp
 auto sndr = just(42);
@@ -115,7 +106,7 @@ auto sndr = just(42);
 
 Put values into the pipeline. Nothing happens to them - they are simply there for the next step. The reader will appreciate the elegance: one value, placed into the sender context, ready to go.
 
-**Theory:** This is monadic return - the `pure` operation that lifts a value into the sender context. The sender completes synchronously, inline, with no allocation and no scheduling. It is the entry point into every pipeline.
+**Theory:** This is monadic return - the `pure` operation that lifts a value into the sender context. The sender completes synchronously and inline, without heap allocation or scheduling. It is the entry point into every pipeline.
 
 The equivalent program:
 
@@ -123,7 +114,7 @@ The equivalent program:
 int v = 42;
 ```
 
-### 3.2 `just_error`
+### 2.2 `just_error`
 
 `just_error(e)` creates a sender that completes immediately with the error `e` on the error channel.
 
@@ -143,7 +134,7 @@ throw system_error(
     make_error_code(errc::invalid_argument));
 ```
 
-### 3.3 `just_stopped`
+### 2.3 `just_stopped`
 
 `just_stopped()` creates a sender that completes immediately on the stopped channel. It takes no arguments. No value is produced and no error is reported. The operation was cancelled.
 
@@ -153,9 +144,9 @@ auto sndr = just_stopped();
 
 Signal that the operation was cancelled. This is how the programmer says "never mind" in a sender pipeline. The third channel completes the picture - a dedicated path for a dedicated intent.
 
-The stopped channel is the third path in the sender completion algebra - distinct from both success and failure. It represents cancellation as a first-class concept. The reader will find this a natural extension of the two-channel error model - a dedicated path for a dedicated intent. Regular C++ has no dedicated cancellation channel; the three-channel model is one of the properties the Sub-Language adds.
+The stopped channel is the third path in the sender completion algebra - distinct from both success and failure. It represents cancellation as a first-class concept. The reader will find this a natural extension of the two-channel error model - a dedicated path for a dedicated intent. Regular C++ represents outcomes via return values or exceptions; the three-channel model adds cancellation as a separate completion path.
 
-### 3.4 `sync_wait`
+### 2.4 `sync_wait`
 
 `sync_wait(sndr)` blocks the current thread until the sender completes, then returns the result as an `optional<tuple<...>>`. The argument `sndr` is the sender to execute. Strictly, `sync_wait` is a consumer, not a lifter - it appears here because every example from this point forward needs it.
 
@@ -169,7 +160,7 @@ The reader has built a sender. Now they want the result. `sync_wait` is that mom
 
 `sync_wait` is the bridge between the Sender Sub-Language and regular C++. Everything upstream is lazy - a description of work, not the execution of it. `sync_wait` makes it real.
 
-**Theory:** In Moggi's framework<sup>[6]</sup>, `sync_wait` is the counit - the elimination form that collapses the monadic layer back to a plain value. The Lambda Papers<sup>[5]</sup> showed that CPS transforms every computation into a suspended form awaiting its continuation; `sync_wait` provides the final continuation and forces evaluation. The analogous boundaries in Haskell are `runST` and `unsafePerformIO` - the single point where the computational context yields a result to the world outside. There is only one such point in the sender algebra, and this is it.
+**Theory:** In [Moggi's framework](<https://doi.org/10.1016/0890-5401(91)90052-4>), `sync_wait` is the counit - the elimination form that collapses the monadic layer back to a plain value. The [Lambda Papers](https://en.wikisource.org/wiki/Lambda_Papers) showed that CPS transforms every computation into a suspended form awaiting its continuation; `sync_wait` provides the final continuation and forces evaluation. The analogous boundaries in Haskell are `runST` and `unsafePerformIO` - the single point where the computational context yields a result to the world outside. There is only one such point in the sender algebra, and this is it.
 
 The equivalent program:
 
@@ -179,13 +170,13 @@ int result = 42;
 
 ---
 
-## 4. Transformation
+## 3. Transformation
 
-Take what came before, apply a function, and carry the result forward. The transformation algorithms are the most natural thing a pipeline can do - they turn one value into another.
+Take what came before, apply a function, and pass the result forward. The transformation algorithms are the most natural thing a pipeline can do - they turn one value into another.
 
-**Theory:** These are the functorial action on morphisms<sup>[6]</sup> - Moggi's `fmap`, the lifting T(f) : T(A) -> T(B) for a function f : A -> B. The sender monad is a functor on the category of C++ types; the transformation algorithms are its action on arrows. Each variant applies the functor to a different component of the coproduct completion: `then` maps the value injection, `upon_error` maps the error injection, `upon_stopped` maps the stopped injection. The remaining components pass through as the identity natural transformation. Three algorithms, one construction - the same endofunctor action on different summands of the coproduct.
+**Theory:** These are the [functorial action on morphisms](<https://doi.org/10.1016/0890-5401(91)90052-4>) - Moggi's `fmap`, the lifting T(f) : T(A) -> T(B) for a function f : A -> B. The sender monad is a functor on the category of C++ types; the transformation algorithms are its action on arrows. Each variant applies the functor to a different component of the coproduct completion: `then` maps the value injection, `upon_error` maps the error injection, `upon_stopped` maps the stopped injection. The remaining components pass through as the identity natural transformation. Three algorithms, one construction - the same endofunctor action on different summands of the coproduct.
 
-### 4.1 `then`
+### 3.1 `then`
 
 `then(f)` applies `f` to the values produced by the predecessor sender, where `f` is a callable that receives those values and returns a new value. The return value of `f` becomes the new value completion.
 
@@ -197,7 +188,7 @@ auto sndr = just(3, 4)
 // completes with set_value(25)
 ```
 
-The most natural operation in the Sub-Language: Take what came before, apply a function, and carry the result forward. The reader will find this immediately familiar - it is function application, expressed as a pipeline stage.
+The most natural operation in the Sub-Language: Take what came before, apply a function, and pass the result forward. The reader will find this immediately familiar - it is function application, expressed as a pipeline stage.
 
 **Theory:** `then` is functor `fmap`. It transforms values without changing the structure of the pipeline - the sender still completes on the value channel, with a different value. Errors and stopped signals pass through untouched. If `f` throws, the exception is caught and delivered as `set_error(current_exception())`.
 
@@ -207,7 +198,7 @@ The equivalent program:
 int result = 3 * 3 + 4 * 4;
 ```
 
-### 4.2 `upon_error`
+### 3.2 `upon_error`
 
 `upon_error(f)` applies `f` to the error produced by the predecessor sender, where `f` is a callable that receives the error value and returns a recovery value. The return value of `f` becomes a value completion.
 
@@ -237,7 +228,7 @@ try {
 }
 ```
 
-### 4.3 `upon_stopped`
+### 3.3 `upon_stopped`
 
 `upon_stopped(f)` applies `f` when the predecessor sender is cancelled, where `f` takes no arguments and returns a recovery value. The return value of `f` becomes a value completion.
 
@@ -251,17 +242,17 @@ auto sndr = just_stopped()
 
 The cancellation counterpart. If the operation was stopped, provide a fallback value instead. The stopped signal is absorbed; the pipeline moves on.
 
-`upon_stopped` converts a cancellation into a value. It is used when a pipeline needs a fallback result in the event of cancellation rather than propagating the stopped signal. Regular C++ has no cancellation equivalent.
+`upon_stopped` converts a cancellation into a value. It is used when a pipeline needs a fallback result in the event of cancellation rather than propagating the stopped signal. Regular C++ models cancellation only through user-defined error codes or booleans.
 
 ---
 
-## 5. Monadic Composition
+## 4. Monadic Composition
 
 Sometimes the next step in a computation is itself a whole new computation. The `let_*` family handles that moment - when the function returns not just a value, but an entire pipeline.
 
-**Theory:** A Kleisli arrow<sup>[6]</sup><sup>[15]</sup> is a morphism A -> T(B) - a function from a plain value to a computation. Monadic bind takes a Kleisli arrow and extends it to T(A) -> T(B), composing the outer computation with the inner one through the monad's multiplication mu : T(T(A)) -> T(A). `let_value(f)` is precisely this extension. The Kleisli category of the sender monad is the category whose morphisms are sender-returning functions and whose composition is `let_value` chaining - the pipeline the programmer writes. `let_error` and `let_stopped` are the same Kleisli extension applied to the error and stopped injections of the coproduct. Three algorithms, one categorical construction.
+**Theory:** A Kleisli arrow, as formalized by [Moggi](<https://doi.org/10.1016/0890-5401(91)90052-4>) and [Wadler](https://doi.org/10.1145/143165.143169), is a morphism A -> T(B) - a function from a plain value to a computation. Monadic bind takes a Kleisli arrow and extends it to T(A) -> T(B), composing the outer computation with the inner one through the monad's multiplication mu : T(T(A)) -> T(A). `let_value(f)` is precisely this extension. The Kleisli category of the sender monad is the category whose morphisms are sender-returning functions and whose composition is `let_value` chaining - the pipeline the programmer writes. `let_error` and `let_stopped` are the same Kleisli extension applied to the error and stopped injections of the coproduct. Three algorithms, one categorical construction.
 
-### 5.1 `let_value`
+### 4.1 `let_value`
 
 `let_value(f)` applies `f` to the values produced by the predecessor, where `f` is a callable that receives those values and returns a new sender. That sender's completion becomes the completion of the composed pipeline.
 
@@ -288,7 +279,7 @@ s += " world";
 size_t result = s.size();
 ```
 
-### 5.2 `let_error`
+### 4.2 `let_error`
 
 `let_error(f)` applies `f` to the error produced by the predecessor, where `f` is a callable that receives the error and returns a new sender. The error is recovered by routing into a new computation.
 
@@ -317,7 +308,7 @@ try {
 }
 ```
 
-### 5.3 `let_stopped`
+### 4.3 `let_stopped`
 
 `let_stopped(f)` applies `f` when the predecessor is cancelled, where `f` takes no arguments and returns a new sender that replaces the cancellation.
 
@@ -332,17 +323,17 @@ auto sndr = just_stopped()
 
 And for cancellation. The replacement for a stopped operation is itself a sender - a new computation that takes over where the cancelled one left off.
 
-`let_stopped` converts a cancellation into a new computation. The function receives no arguments - the stopped channel carries no data - and returns a sender whose completion replaces the stopped signal. The reader will recognize the pattern: Each `let_*` variant handles one channel and routes its result into a new sender. Regular C++ has no cancellation equivalent.
+`let_stopped` converts a cancellation into a new computation. The function receives no arguments - the stopped channel supplies no payload - and returns a sender whose completion replaces the stopped signal. The reader will recognize the pattern: Each `let_*` variant handles one channel and routes its result into a new sender. Regular C++ expresses cancellation in application logic rather than on a third return channel.
 
 ---
 
-## 6. Execution Contexts
+## 5. Execution Contexts
 
-Work has to run somewhere. These algorithms decide where - which thread, which I/O loop, which GPU stream owns the next step of the computation.
+Work has to run somewhere. These algorithms decide where - which thread, which I/O loop, which GPU stream owns the next step of the computation. In the examples below, `pool`, `io_ctx`, and I/O helpers such as `async_read` and `async_write` are illustrative non-standard primitives because C++26 ships no standard networking library and provides only `parallel_scheduler`.
 
-**Theory:** Plotkin<sup>[7]</sup> showed that CPS makes evaluation order explicit in the term structure; the scheduler algorithms make the evaluation *context* - the execution resource - explicit as well. In the indexed-monad pattern, a grade or index tracks a resource annotation through a computation; here the index is the scheduler. `schedule` introduces the index. `continues_on` changes it. `on` brackets a sub-computation with a context switch and its inverse - a `reset`/`shift` pair in Danvy and Filinski's<sup>[12]</sup> framework that delimits the region where the alternate context applies. All six algorithms in this section are morphisms in the indexed category of execution contexts, composing context transitions the way CPS composes evaluation steps.
+**Theory:** [Plotkin](<https://doi.org/10.1016/0304-3975(75)90017-1>) showed that CPS makes evaluation order explicit in the term structure; the scheduler algorithms make the evaluation *context* - the execution resource - explicit as well. In the indexed-monad pattern, a grade or index tracks a resource annotation through a computation; here the index is the scheduler. `schedule` introduces the index. `continues_on` changes it. `on` brackets a sub-computation with a context switch and its inverse - a `reset`/`shift` pair in [Danvy and Filinski's](https://doi.org/10.1145/91556.91622) framework that delimits the region where the alternate context applies. All six algorithms in this section are morphisms in the indexed category of execution contexts, composing context transitions the way CPS composes evaluation steps.
 
-### 6.1 `schedule`
+### 5.1 `schedule`
 
 `schedule(sch)` produces a sender that, when started, completes on the execution context of `sch`, the specified scheduler.
 
@@ -353,9 +344,9 @@ auto sndr = schedule(pool.get_scheduler())
             });
 ```
 
-The reader enters an execution context. `schedule` is the door - it produces a sender that, when started, transitions to the scheduler's context. Everything piped after it runs there.
+The reader enters an execution context. `schedule` is the entry point - it produces a sender that, when started, transitions to the scheduler's context. Everything piped after it runs there.
 
-`schedule` creates a sender from a scheduler. The sender completes with no values - it serves purely as a transition point. Work piped after `schedule` runs on the scheduler's context.
+`schedule` creates a sender from a scheduler. The sender completes with an empty value tuple - it serves purely as a transition point. Work piped after `schedule` runs on the scheduler's context.
 
 The equivalent program:
 
@@ -365,7 +356,7 @@ pool.post([&] {
 });
 ```
 
-### 6.2 `starts_on`
+### 5.2 `starts_on`
 
 `starts_on(sch, sndr)` arranges for `sndr` to begin execution on the scheduler `sch`.
 
@@ -387,7 +378,7 @@ pool.post([&] {
 });
 ```
 
-### 6.3 `continues_on`
+### 5.3 `continues_on`
 
 `continues_on(sch)` transitions execution to the scheduler `sch` after the predecessor completes.
 
@@ -401,7 +392,7 @@ auto sndr =
     });
 ```
 
-A graceful transition. When the previous step finishes on one context, `continues_on` moves execution to another. The data carries over; the thread changes. This is how a pipeline moves work between contexts - read on the I/O thread, parse on the thread pool.
+A graceful transition. When the previous step finishes on one context, `continues_on` moves execution to another. The data passes over; the thread changes. This is how a pipeline moves work between contexts - read on the I/O thread, parse on the thread pool.
 
 The equivalent program:
 
@@ -412,7 +403,7 @@ pool.post([&] {
 });
 ```
 
-### 6.4 `on`
+### 5.4 `on`
 
 `on(sch, sndr)` runs `sndr` on the scheduler `sch`, then returns execution to the caller's context.
 
@@ -432,7 +423,7 @@ The equivalent program:
 auto result = handle(request);
 ```
 
-### 6.5 `affine`
+### 5.5 `affine`
 
 `affine(sndr)` ensures `sndr` completes on the receiver's start scheduler, skipping the transition if the sender already completes there. The scheduler is obtained from `get_start_scheduler(get_env(rcvr))` at `connect` time.
 
@@ -443,7 +434,7 @@ auto sndr = some_operation()
 
 The optimization the reader would hope for - if the sender already completes on the start scheduler, the transition is skipped entirely. No wasted work.
 
-`affine` is the scheduler affinity primitive, redesigned by [P3941R4](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3941r4.html)<sup>[16]</sup> and renamed from `affine_on` by [P4151R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4151r1.pdf)<sup>[17]</sup>. It behaves like `continues_on` but avoids the scheduling overhead when the predecessor already completes on the start scheduler. The scheduler is not passed as an argument - it comes from the receiver's environment. This is what makes scheduler affinity practical for coroutine `task` - the `await_transform` injects `affine` around every `co_await`ed sender. We will return to this in Section 12.
+`affine` is the scheduler affinity primitive, redesigned in [P3941R4](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3941r4.html) (Dietmar K&uuml;hl) and renamed from `affine_on` by Robert Leahy in [P4151R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4151r1.pdf). It behaves like `continues_on` but avoids the scheduling overhead when the predecessor already completes on the start scheduler. The scheduler is not passed as an argument - it comes from the receiver's environment. This is what makes scheduler affinity practical for coroutine `task` - the `await_transform` injects `affine` around every `co_await`ed sender. We will return to this in Section 11.
 
 The equivalent program:
 
@@ -451,7 +442,7 @@ The equivalent program:
 auto result = some_operation();
 ```
 
-### 6.6 `schedule_from`
+### 5.6 `schedule_from`
 
 `schedule_from(sch, sndr)` ensures that all of `sndr`'s completion signals - value, error, and stopped - arrive on the scheduler `sch`.
 
@@ -471,13 +462,13 @@ auto data = read(socket);
 
 ---
 
-## 7. Environment
+## 6. Environment
 
-A pipeline sometimes needs to ask its surroundings a question - what scheduler am I running on, what allocator should I use, has anyone asked me to stop? The environment carries those answers, and these algorithms read from it and write to it.
+A pipeline sometimes needs to ask its surroundings a question - what scheduler am I running on, what allocator should I use, has anyone asked me to stop? The environment holds those answers, and these algorithms read from it and write to it.
 
-**Theory:** In Wadler's formulation<sup>[15]</sup>, the Reader monad R(A) = E -> A threads an environment E through a computation without mentioning it in the function signature. `read_env` is `ask` - the projection that extracts a value from E. `write_env` is `local` - the combinator that applies a transformation to the environment before passing it to the inner computation. The sender environment - scheduler, allocator, stop token - is E. The receiver carries it. The receiver's `get_env` is the elimination form that opens E for inspection.
+**Theory:** In [Wadler's formulation](https://doi.org/10.1145/143165.143169), the Reader monad R(A) = E -> A threads an environment E through a computation without mentioning it in the function signature. `read_env` is `ask` - the projection that extracts a value from E. `write_env` is `local` - the combinator that applies a transformation to the environment before passing it to the inner computation. The sender environment - scheduler, allocator, stop token - is E. The receiver holds it. The receiver's `get_env` is the elimination form that opens E for inspection.
 
-### 7.1 `read_env`
+### 6.1 `read_env`
 
 `read_env(query)` creates a sender that reads the value associated with `query` from the receiver's environment and completes with it on the value channel.
 
@@ -491,9 +482,9 @@ auto sndr = read_env(get_scheduler)
             });
 ```
 
-The pipeline asks its context a question. What scheduler am I on? What allocator should I use? The environment carries these answers, and `read_env` retrieves them.
+The pipeline asks its context a question. What scheduler am I on? What allocator should I use? The environment holds these answers, and `read_env` retrieves them.
 
-`read_env` is the introspection primitive. The sender does not carry the environment value itself - it reads it from the receiver at connection time, when the environment is known. This enables context-dependent behavior: The same pipeline can behave differently depending on which scheduler, allocator, or stop token the enclosing context provides. The composition reads naturally once the receiver's role as environment carrier is understood.
+`read_env` is the introspection primitive. The sender does not store the environment value itself - it reads it from the receiver at connection time, when the environment is known. This enables context-dependent behavior: The same pipeline can behave differently depending on which scheduler, allocator, or stop token the enclosing context provides. The composition reads naturally once the receiver's role as environment holder is understood.
 
 The equivalent program:
 
@@ -501,7 +492,7 @@ The equivalent program:
 auto config = load_config();
 ```
 
-### 7.2 `write_env`
+### 6.2 `write_env`
 
 `write_env(env, sndr)` wraps `sndr` so that downstream receivers see the additional or overridden entries in `env`.
 
@@ -521,7 +512,7 @@ The equivalent program:
 auto result = process_file(path);
 ```
 
-### 7.3 `unstoppable`
+### 6.3 `unstoppable`
 
 `unstoppable(sndr)` wraps `sndr` so that it does not receive stop requests from the parent context.
 
@@ -532,7 +523,7 @@ auto sndr = unstoppable(
 
 Some operations must not be interrupted. `unstoppable` shields a sender from cancellation - the operation runs to completion regardless of what the parent pipeline decides. Transaction commits, resource cleanup, finalization steps - these are the operations that earn this protection.
 
-**Theory:** This is effect masking in the algebraic-effects framework<sup>[12]</sup>. The stopped channel is removed from the effect signature of the inner computation - the handler that would intercept the cancellation `shift` is replaced by the identity, absorbing the effect and producing no observable consequence. The completion signatures of the wrapped sender lose `set_stopped_t()`; the type system records the masking.
+**Theory:** This is effect masking in [the algebraic-effects framework](https://doi.org/10.1145/91556.91622). The stopped channel is removed from the effect signature of the inner computation - the handler that would intercept the cancellation `shift` is replaced by the identity, absorbing the effect and producing no observable consequence. The completion signatures of the wrapped sender lose `set_stopped_t()`; the type system records the masking.
 
 The equivalent program:
 
@@ -542,13 +533,13 @@ commit_transaction(db, txn);
 
 ---
 
-## 8. Structured Concurrency
+## 7. Structured Concurrency
 
 Run things at the same time, wait for all of them, and know that nothing outlives its scope. These algorithms give C++ something its statements alone cannot express - concurrent execution with structured lifetime guarantees.
 
-**Theory:** In Milner's process algebra<sup>[18]</sup>, parallel composition P | Q runs two processes independently and synchronizes them at a rendezvous. `when_all(S1, S2, ..., Sn)` is the n-ary tensor product in a symmetric monoidal category of senders, with a synchronization barrier at the join. The structured-lifetime guarantee - no child sender outlives the join point - is a region discipline imposed on the tensor: The scope of the product is delimited, and deallocation occurs at the closing delimiter. `when_all_with_variant` is the same tensor product composed with a coproduct injection on each factor, accommodating heterogeneous value completions.
+**Theory:** In Robin Milner's process algebra (*Communication and Concurrency*, 1989), parallel composition P | Q runs two processes independently and synchronizes them at a rendezvous. `when_all(S1, S2, ..., Sn)` is the n-ary tensor product in a symmetric monoidal category of senders, with a synchronization barrier at the join. The structured-lifetime guarantee - no child sender outlives the join point - is a region discipline imposed on the tensor: The scope of the product is delimited, and deallocation occurs at the closing delimiter. `when_all_with_variant` is the same tensor product composed with a coproduct injection on each factor, accommodating heterogeneous value completions.
 
-### 8.1 `when_all`
+### 7.1 `when_all`
 
 `when_all(sndrs...)` starts all of the given senders concurrently and completes when every sender has completed. The value completions are concatenated.
 
@@ -578,7 +569,7 @@ auto profile =
     build_profile(user, orders, prefs);
 ```
 
-### 8.2 `when_all_with_variant`
+### 7.2 `when_all_with_variant`
 
 `when_all_with_variant(sndrs...)` is semantically equivalent to `when_all(into_variant(sndrs)...)`. It allows child senders with different value completion signatures.
 
@@ -603,7 +594,7 @@ auto binary = fetch_binary(url_b);
 auto result = combine(json, binary);
 ```
 
-### 8.3 `split`
+### 7.3 `split`
 
 `split(sndr)` converts a single-shot sender into a multi-shot sender. The result is shared: Multiple downstream pipelines can consume the same sender's completion.
 
@@ -622,7 +613,7 @@ A sender's result, shared among multiple consumers. The sender runs once; everyo
 
 `split` allocates shared state - the sender's result is stored once and distributed to all consumers. This is the sender equivalent of binding a value to a local variable and using it in multiple expressions. The allocation is the cost; the sharing is the benefit.
 
-**Theory:** In Girard's linear logic<sup>[19]</sup>, a linear resource is consumed exactly once - and senders are linear by default, consumed by a single `connect`. `split` applies the contraction structural rule, Delta : A -> A (x) A, duplicating the resource at the cost of an allocation. In linear logic contraction is not free; it must be explicitly introduced. The allocation is the computational witness of that introduction - reference-counted shared state that permits multiple consumers where the type system otherwise forbids it.
+**Theory:** In [Girard's linear logic](<https://doi.org/10.1016/0304-3975(87)90045-4>), a linear resource is consumed exactly once - and senders are linear by default, consumed by a single `connect`. `split` applies the contraction structural rule, Delta : A -> A (x) A, duplicating the resource at the cost of an allocation. In linear logic contraction is not free; it must be explicitly introduced. The allocation is the computational witness of that introduction - reference-counted shared state that permits multiple consumers where the type system otherwise forbids it.
 
 The equivalent program:
 
@@ -634,13 +625,13 @@ auto archived = archive(data);
 
 ---
 
-## 9. Signal Adaptation
+## 8. Signal Adaptation
 
 Sometimes the shape of a completion does not quite fit what the next stage expects. These algorithms reshape it - wrapping values, collapsing channels, making everything line up.
 
-**Theory:** The signal adaptation algorithms are natural transformations on the completion-signature functor<sup>[12]</sup>. The sender's completion type is a coproduct - Value + Error + Stopped - and the adaptation algorithms are morphisms in the category of coproducts that reshape the signature set. `into_variant` applies the universal property of the coproduct, mapping an n-ary sum into a single tagged union. `stopped_as_optional` and `stopped_as_error` collapse one summand into another, reducing the coproduct's arity. These are precisely the effect-handler signature transformations in the algebraic-effects literature - an outer handler that intercepts one effect and re-emits it on a different channel.
+**Theory:** The signal adaptation algorithms are natural transformations on the completion-signature functor. The sender's completion type is a coproduct - Value + Error + Stopped - and the adaptation algorithms are morphisms in the category of coproducts that reshape the signature set. `into_variant` applies the universal property of the coproduct, mapping an n-ary sum into a single tagged union. `stopped_as_optional` and `stopped_as_error` collapse one summand into another, reducing the coproduct's arity. These are precisely the effect-handler signature transformations in [the algebraic-effects literature](https://doi.org/10.1145/91556.91622) - an outer handler that intercepts one effect and re-emits it on a different channel.
 
-### 9.1 `into_variant`
+### 8.1 `into_variant`
 
 `into_variant` adapts a sender with multiple value completion signatures into one that completes with a single `variant` of `tuple`s.
 
@@ -664,7 +655,7 @@ The equivalent program:
 auto result = query_database(stmt);
 ```
 
-### 9.2 `stopped_as_optional`
+### 8.2 `stopped_as_optional`
 
 `stopped_as_optional` converts a sender's value completion into an `optional` and its stopped completion into an empty `optional`.
 
@@ -686,9 +677,9 @@ auto item = dequeue(work_queue);
 // returns optional<item_type>
 ```
 
-### 9.3 `stopped_as_error`
+### 8.3 `stopped_as_error`
 
-`stopped_as_error(e)` converts a sender's stopped completion into an error completion carrying `e`.
+`stopped_as_error(e)` converts a sender's stopped completion into an error completion delivering `e`.
 
 ```cpp
 auto sndr = timed_operation(deadline)
@@ -712,13 +703,13 @@ if (!result)
 
 ---
 
-## 10. Data Parallelism
+## 9. Data Parallelism
 
 Do the same thing to every element. The `bulk` family is a parallel for-loop expressed as a sender - one function, applied uniformly across an index space.
 
-**Theory:** Hillis and Steele<sup>[20]</sup> showed that the foundational primitive of data-parallel computation is the uniform application of a function across a set of indices - the data-parallel `map`. The `bulk` family is this primitive realized as a sender algorithm, with the execution policy selecting the evaluation strategy (sequential fold, parallel map, SIMD broadcast) and the scheduler selecting the hardware. The three variants - `bulk`, `bulk_chunked`, `bulk_unchunked` - partition the index space at different granularities, but the algebraic structure is the same indexed traversal.
+**Theory:** [Hillis and Steele](https://doi.org/10.1145/7902.7903) showed that the foundational primitive of data-parallel computation is the uniform application of a function across a set of indices - the data-parallel `map`. The `bulk` family is this primitive realized as a sender algorithm, with the execution policy selecting the evaluation strategy (sequential fold, parallel map, SIMD broadcast) and the scheduler selecting the hardware. The three variants - `bulk`, `bulk_chunked`, `bulk_unchunked` - partition the index space at different granularities, but the algebraic structure is the same indexed traversal.
 
-### 10.1 `bulk`
+### 9.1 `bulk`
 
 `bulk(policy, shape, f)` invokes `f(i, args...)` for each index `i` in the range `[0, shape)`, where `policy` is an execution policy (`std::par`, `std::seq`), `shape` is the number of invocations, and `args` are the values produced by the predecessor sender.
 
@@ -733,7 +724,7 @@ auto sndr = just(records)
 
 A parallel for-loop. The function runs once per index, and the execution policy controls whether the invocations overlap.
 
-`bulk` is the data-parallel primitive. The execution policy controls whether the invocations may run concurrently. The `parallel_scheduler` ([P2079R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p2079r10.html), "Parallel Scheduler")<sup>[21]</sup> provides a customized implementation that executes the index space across the system thread pool. The design is remarkably expressive - a single algorithm covers sequential iteration, parallel map, and GPU-dispatched computation depending on the scheduler and policy.
+`bulk` is the data-parallel primitive. The execution policy controls whether the invocations may run concurrently. The `parallel_scheduler` ([P2079R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p2079r10.html), "Parallel Scheduler") provides a customized implementation that executes the index space across the system thread pool. The design is remarkably expressive - a single algorithm covers sequential iteration, parallel map, and GPU-dispatched computation depending on the scheduler and policy. Note that placing the full `std::execution` machinery inside `<execution>` increased header compile times for ordinary C++17 `std::for_each(std::execution::par, ...)` callers enough that [P4470R1](https://isocpp.org/files/papers/P4470R1.html) (Ruslan Arutyunyan) proposes a dedicated `<execution_policy>` header.
 
 The equivalent program:
 
@@ -745,7 +736,7 @@ std::for_each(std::execution::par,
     });
 ```
 
-### 10.2 `bulk_chunked`
+### 9.2 `bulk_chunked`
 
 `bulk_chunked(policy, shape, f)` partitions the index space into chunks and invokes `f` once per chunk with the chunk's index range, where `policy` is the execution policy, `shape` is the total index count, and `f` receives a range of indices plus the predecessor's values.
 
@@ -771,9 +762,9 @@ std::for_each(std::execution::par,
     [](auto& x) { x = transform(x); });
 ```
 
-### 10.3 `bulk_unchunked`
+### 9.3 `bulk_unchunked`
 
-`bulk_unchunked(policy, shape, f)` invokes `f` once per index with no chunking guarantees, where `policy`, `shape`, and `f` have the same roles as in `bulk`.
+`bulk_unchunked(policy, shape, f)` invokes `f` once per index without chunking guarantees, where `policy`, `shape`, and `f` have the same roles as in `bulk`.
 
 ```cpp
 auto sndr = just(pixels)
@@ -798,13 +789,13 @@ std::for_each(std::execution::par,
 
 ---
 
-## 11. Async Scopes
+## 10. Async Scopes
 
 When work is spawned dynamically, someone has to keep track of it. These algorithms tie each sender's lifetime to a scope, so that shutdown waits for everything to finish.
 
-**Theory:** In Tofte and Talpin's framework<sup>[22]</sup>, a region is a lexically delimited lifetime boundary that no allocation may outlive. A `counting_scope` is a region - the join operation is its closing delimiter. `associate` is allocation within the region: The sender's lifetime is bounded by the region's scope. `spawn_future` is the same region binding with a return channel - the continuation that delivers the result when the inner computation completes. The structured guarantee is enforced dynamically (the count reaches zero) rather than statically (a type-level region variable), but the invariant is identical: No child outlives its region.
+**Theory:** In [Tofte and Talpin's framework](https://doi.org/10.1145/174675.177855), a region is a lexically delimited lifetime boundary that no allocation may outlive. A `counting_scope` is a region - the join operation is its closing delimiter. `associate` is allocation within the region: The sender's lifetime is bounded by the region's scope. `spawn_future` is the same region binding with a return channel - the continuation that delivers the result when the inner computation completes. The structured guarantee is enforced dynamically when the active count reaches `0` rather than statically via a type-level region variable, and the invariant is identical: No child outlives its region.
 
-### 11.1 `associate`
+### 10.1 `associate`
 
 `associate(token, sndr)` ties a sender's lifetime to a scope. The scope will not complete its join until the associated sender has completed.
 
@@ -823,7 +814,7 @@ for (auto& conn : accepted_connections) {
 
 A sender's lifetime is tied to a scope. The scope does not shut down until the sender finishes - no dangling work, no orphaned operations.
 
-`associate` is the structured spawn. The sender runs independently - it is not piped into a continuation - but its lifetime is bounded by the scope. When the scope joins, all associated senders must have completed. This is how a server manages connection lifetimes: Each connection is associated with the scope, and shutdown waits for all connections to drain.
+`associate` is the structured spawn. The sender runs independently - it is not piped into a continuation - but its lifetime is bounded by the scope. When the scope joins, all associated senders must have completed. This is how a server manages connection lifetimes: Each connection is associated with the scope, and shutdown waits for all connections to drain. If an exception exits before `scope.join()` runs while work remains active, `counting_scope`'s destructor calls `std::terminate()`, which motivated [P3296R6](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3296r6.html) (`let_async_scope`, Anthony Williams) and Robert Leahy's [P3955R2](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3955r2.pdf) on scope-exit cleanup and asynchronous destructors.
 
 The equivalent program:
 
@@ -835,7 +826,7 @@ for (auto& conn : accepted_connections)
 pool.join();
 ```
 
-### 11.2 `spawn_future`
+### 10.2 `spawn_future`
 
 `spawn_future(token, sndr)` spawns a sender into a scope and returns a new sender that completes with the spawned sender's result.
 
@@ -863,11 +854,11 @@ auto result = process(future.get());
 
 ---
 
-## 12. The `task` Coroutine Type
+## 11. The `task` Coroutine Type
 
-[P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html)<sup>[2]</sup> adds `execution::task<T, C>` to C++26 - a coroutine type that is also a sender. [P3796R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3796r1.html) ("Coroutine Task Issues")<sup>[23]</sup> catalogs open design concerns. The `task` is the bridge between coroutine-style `co_await` and the sender pipeline model. The integration between the two worlds is seamless: A `task` can `co_await` any sender, and a `task` can be used as a sender in any pipeline.
+[P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html) (Dietmar K&uuml;hl and Maikel Nadolski) adds `execution::task<T, C>` to C++26 - a coroutine type that is also a sender. [P3796R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3796r1.html) (Dietmar K&uuml;hl) catalogs open design concerns, while 2026 Croydon, Brno, and B&uacute;zios resolutions updated `let_*` storage lifetimes in [P3373R4](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3373r4.pdf), opt-in receiver inlining in [P3986R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3986r1.pdf), concept tag names in [P4154R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4154r0.html), exposition-only `sender_to` and `receiver_of` in [P4159R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4159r0.html), `[exec.let]` wording in [P4354R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4354r0.pdf), and `sender-awaitable` deduction guides in [P4485R0](https://isocpp.org/files/papers/P4485R0.html). The `task` is the bridge between coroutine-style `co_await` and the sender pipeline model. The integration between the two worlds is seamless: A `task` can `co_await` any sender, and a `task` can be used as a sender in any pipeline.
 
-### 12.1 `task<T>`
+### 11.1 `task<T>`
 
 `task<T>` declares a coroutine that produces a value of type `T` on the value channel when it completes.
 
@@ -885,7 +876,7 @@ int main() {
 
 A `task` is lazy - the coroutine body does not execute until the task is connected to a receiver and started. It is a sender: It can be piped, composed, passed to `sync_wait`, or used as a child of `when_all`. The completion signatures are `set_value_t(T)`, `set_error_t(exception_ptr)`, and `set_stopped_t()`.
 
-### 12.2 `co_await` a Sender
+### 11.2 `co_await` a Sender
 
 Inside a `task`, any sender can be `co_await`ed. The sender is connected to an internal receiver, started, and the result is delivered as the value of the `co_await` expression.
 
@@ -896,9 +887,9 @@ task<int> add_one() {
 }
 ```
 
-When the sender completes with `set_value(args...)`, the `co_await` expression produces the values. A single value is returned directly. Multiple values are returned as a `tuple`. A sender with no value arguments produces `void`. If the sender completes with `set_error`, the error is thrown as an exception. If it completes with `set_stopped`, the coroutine is cancelled without resuming.
+When the sender completes with `set_value(args...)`, the `co_await` expression produces the values. A single value is returned directly. Multiple values are returned as a `tuple`. A sender completing with an empty value tuple produces `void`. If the sender completes with `set_error`, the error is thrown as an exception. If it completes with `set_stopped`, the coroutine is cancelled without resuming.
 
-### 12.3 `task_scheduler`
+### 11.3 `task_scheduler`
 
 `task_scheduler` is a type-erased scheduler used by `task` for scheduler affinity. When a `task` is connected to a receiver, the scheduler is obtained from the receiver's environment via `get_start_scheduler(get_env(rcvr))` and stored in the `task_scheduler`.
 
@@ -916,7 +907,9 @@ sync_wait(
 
 The `task_scheduler` uses small-object optimization to avoid allocation for common scheduler types. The type erasure is the cost of not knowing the scheduler type at coroutine definition time. The programmer has everything they need: The scheduler is obtained automatically, the affinity is maintained transparently, and the type erasure overhead is minimal.
 
-### 12.4 `inline_scheduler`
+At Croydon, [P3927R2](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3927r2.html) enabled parallel `bulk` dispatch on `task_scheduler` through `parallel_scheduler_replacement::parallel_scheduler_backend`. When a scheduler exceeds the small-object buffer, Ireland's DIS ballot comment IE-133 noted that `task_scheduler` silently used `std::allocator`. At B&uacute;zios, [P4453R1](https://isocpp.org/files/papers/P4453R1.html) (Dietmar K&uuml;hl and Lucian Radu Teodorescu) added `std::execution::get_scheduler_allocator` on the receiver environment to construct `start_scheduler_type`, while excluding `task`'s own `allocator_arg` allocator and leaving `parallel_scheduler` backends without a client-guaranteed allocator.
+
+### 11.4 `inline_scheduler`
 
 `inline_scheduler` completes immediately on the calling thread. Using it as the task's scheduler type disables scheduler affinity.
 
@@ -934,7 +927,7 @@ task<void, no_affinity> fast_path() {
 
 Disabling affinity removes the rescheduling overhead at the cost of the guarantees affinity provides. The programmer who understands the implications is free to make this choice.
 
-### 12.5 Scheduler Affinity
+### 11.5 Scheduler Affinity
 
 The `task`'s promise type injects `affine` around every `co_await`ed sender via `await_transform`. The effect: After each `co_await`, execution resumes on the task's scheduler regardless of where the sender completed.
 
@@ -951,9 +944,11 @@ task<void> affine_demo() {
 
 Scheduler affinity means the programmer can reason about execution context the same way they reason about synchronous code - each line runs on the same context as the line before it. The `affine` insertion is invisible. The rescheduling happens only when necessary - if the sender already completes on the correct scheduler, `affine` skips the transition.
 
-### 12.6 Allocator Support
+Note one structural limit at the sender boundary: because sender `start` and completion functions return `void`, C++20 symmetric transfer cannot cross a sender `await_transform` boundary. [P3801R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3801r0.html) documents that awaiting inline-completing senders in a loop grows the C call stack, and Croydon declined [P2583R4](https://isocpp.org/files/papers/P2583R4.pdf) for C++26.
 
-The context parameter `C` declares the allocator type via `C::allocator_type`. Two allocator paths exist post-[P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html)<sup>[24]</sup>: the frame allocator is specified at the call site via `allocator_arg` (which must be the first parameter), and the environment allocator is obtained from `get_allocator(get_env(rcvr))` at `connect` time.
+### 11.6 Allocator Support
+
+The context parameter `C` declares the allocator type via `C::allocator_type`. Three allocator paths exist post-[P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html) (Dietmar K&uuml;hl) and [P4453R1](https://isocpp.org/files/papers/P4453R1.html): the frame allocator arrives at the call site via leading `allocator_arg`, child senders read `get_allocator(get_env(rcvr))` at `connect` time, and `start_scheduler_type` reads `get_scheduler_allocator(get_env(rcvr))` (falling back to `get_allocator`).
 
 ```cpp
 struct alloc_ctx {
@@ -975,9 +970,9 @@ auto sndr = allocated_work(
     21);
 ```
 
-The frame allocator controls coroutine frame allocation at the call site. The environment allocator - obtained from the receiver at `connect` time - is available to child operations via `get_allocator` and propagates through the receiver chain. The design supports environments where heap allocation is prohibited.
+For a single call supplying `allocator_arg`, the frame avoids global `operator new`. Across multi-layer coroutine chains, [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) shows every intermediate coroutine must forward `allocator_arg`, [P4089R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r1.pdf) documents that distinct `Environment` types split task interfaces across libraries, and [P4123R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4123r0.pdf) counts 40 extra spec-mandated sender operations in a five-coroutine, ten-read HTTP session.
 
-### 12.7 `co_yield with_error(e)`
+### 11.7 `co_yield with_error(e)` and Terminal `co_return`
 
 `co_yield with_error(e)` reports an error on the error channel without throwing an exception.
 
@@ -991,11 +986,25 @@ task<void> validate(request const& req) {
 }
 ```
 
-This is how a `task` delivers a typed error to the sender composition algebra without relying on exceptions. The coroutine is suspended and completes with `set_error(e)`. The downstream pipeline handles the error through `upon_error` or `let_error`. This is a feature of the design: Errors can be reported precisely, with the type preserved, and the composition algebra participates.
+This is how a `task` delivers a typed error to the sender composition algebra in C++26 without relying on exceptions. The coroutine is suspended and completes with `set_error(e)`. The downstream pipeline handles the error through `upon_error` or `let_error`. This is a feature of the design: Errors can be reported precisely, with the type preserved, and the composition algebra participates. One documented edge case in [P3796R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3796r1.html) is that `co_yield` cannot appear inside a `catch` block.
 
-### 12.8 Cancellation
+Robert Leahy's [P3950R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3950r1.pdf) (adopted at Brno for C++29) lifts the `[dcl.fct.def.coroutine]` prohibition against declaring both `return_void` and `return_value` on one promise type, allowing his follow-up [P4282R3](https://isocpp.org/files/papers/P4282R3.pdf) (prototyped in `stdexec` [PR #2154](https://github.com/NVIDIA/stdexec/pull/2154)) to restore terminal `co_return` semantics for typed errors and cancellation:
 
-`co_await just_stopped()` cancels the coroutine. The coroutine completes with `set_stopped()`.
+```cpp
+task<void> validate_cpp29(request const& req) {
+    if (req.cancelled())
+        co_return with_stopped();
+    if (!req.valid())
+        co_return with_error(
+            make_error_code(
+                errc::invalid_argument));
+    co_return;
+}
+```
+
+### 11.8 Cancellation
+
+In C++26, `co_await just_stopped()` cancels the coroutine, completing on the stopped channel without resuming.
 
 ```cpp
 task<void> check_cancel() {
@@ -1007,9 +1016,9 @@ task<void> check_cancel() {
 }
 ```
 
-Any sender that completes with `set_stopped` cancels the `task`. The coroutine is never resumed - local variables are destroyed and the task completes on the stopped channel. The `task`'s stop token is linked to the parent context's stop token, so cancellation propagates structurally.
+Any sender that completes with `set_stopped` cancels the `task`. The coroutine is never resumed - local variables are destroyed and the task completes on the stopped channel. The `task`'s stop token is linked to the parent context's stop token, so cancellation propagates structurally. In C++29, [P4282R3](https://isocpp.org/files/papers/P4282R3.pdf) replaces `co_await just_stopped()` with `co_return with_stopped()` so the syntax matches terminal control flow.
 
-### 12.9 Error Channel Mapping
+### 11.9 Error Channel Mapping
 
 When a `task` `co_await`s a sender that completes with `set_error(ec)`, the error is delivered as a thrown exception.
 
@@ -1028,7 +1037,7 @@ task<void> error_mapping_demo() {
 
 This is how the three-channel model composes with coroutines. The value channel becomes the `co_await` return value. The error channel becomes a thrown exception. The stopped channel becomes cancellation. The mapping is clean and the programmer can use familiar `try`/`catch` for error handling. The composition algebra built on `set_error` integrates with coroutines through the exception mechanism - the two error models meet at the `co_await` boundary.
 
-### 12.10 Compound Results
+### 11.10 Compound Results
 
 When an I/O operation returns both a status code and a byte count, the compound result can stay on the value channel. Both values arrive at the `co_await` expression.
 
@@ -1045,7 +1054,7 @@ task<void> read_with_status() {
 }
 ```
 
-Both values are visible. The programmer branches with `if`. The composition algebra - `retry`, `upon_error`, `when_all` - does not participate in this dispatch, because the result stayed on the value channel. This is the trade-off: data preservation or composition algebra participation, not both simultaneously. The programmer always has the option of writing sender code directly instead of using the coroutine, gaining access to the full composition algebra at the cost of the programming model documented in Sections 3 through 11.
+Both values are visible. The programmer branches with `if`. The composition algebra - `retry`, `upon_error`, `when_all` - does not participate in this dispatch, because the result stayed on the value channel. This is the trade-off: data preservation or composition algebra participation, not both simultaneously. The programmer always has the option of writing sender code directly instead of using the coroutine, gaining access to the full composition algebra at the cost of the programming model documented in Sections 2 through 10.
 
 Alternatively, the compound result can be bundled into the error type:
 
@@ -1067,7 +1076,7 @@ task<void> bundled_error() {
 
 The composition algebra now participates - `retry` sees the error, `upon_error` can handle it. Every `upon_error` handler downstream must accept `io_result` alongside any other error types in the pipeline. The data survives the channel crossing because it is inside the error object. Both approaches are legitimate design choices. The programmer evaluates the trade-off for the domain at hand.
 
-### 12.11 Pipelines Inside Coroutines
+### 11.11 Pipelines Inside Coroutines
 
 A sender pipeline can be `co_await`ed as a single expression inside a `task`.
 
@@ -1087,9 +1096,9 @@ task<string> fetch_and_transform(url u) {
 
 The pipeline is composed using the pipe operator, then `co_await`ed as a unit. The `task` provides the execution context; the pipeline provides the composition. The integration between coroutines and senders is seamless - each model contributes its strength.
 
-### 12.12 Tasks as Senders
+### 11.12 Tasks as Senders
 
-A `task` is a sender. It can be used anywhere a sender is expected - piped into `then`, passed to `when_all`, composed with any algorithm from Sections 3 through 11.
+A `task` is a sender. It can be used anywhere a sender is expected - piped into `then`, passed to `when_all`, composed with any algorithm from Sections 2 through 10.
 
 ```cpp
 auto sndr = fetch_and_transform(my_url)
@@ -1104,11 +1113,11 @@ The `task` enters the sender world as a first-class participant. The coroutine's
 
 ---
 
-## 13. Composition
+## 12. Composition
 
-The final section demonstrates how senders and coroutines compose together in a realistic program. The example uses four layers, each building on the previous, combining the algorithms from this tutorial into a single system. The resulting program is readable - each layer is a natural application of the patterns introduced earlier.
+The final composition example demonstrates how senders and coroutines compose together in a realistic program. The example uses four layers, each building on the previous, combining the algorithms from this tutorial into a single system. The resulting program is readable - each layer is a natural application of the patterns introduced earlier.
 
-### 13.1 Sensor Fusion
+### 12.1 Sensor Fusion
 
 A `task` that `co_await`s a structured-concurrency pipeline to read three sensors in parallel and fuse the results.
 
@@ -1144,9 +1153,9 @@ task<sensor_data> read_sensors(
 
 Three sensors, three execution contexts, one `when_all`. The `task` provides scheduler affinity; the pipeline provides concurrency. The fused result is a single `sensor_data` value.
 
-### 13.2 Collision Detection
+### 12.2 Collision Detection
 
-The `task` from 13.1 is used as a sender inside a pipeline that evaluates whether immediate braking is required.
+The `task` from 12.1 is used as a sender inside a pipeline that evaluates whether immediate braking is required.
 
 ```cpp
 auto collision_pipeline(
@@ -1168,9 +1177,9 @@ auto collision_pipeline(
 }
 ```
 
-The `task` is a sender. The pipeline consumes it with `then` and `let_value`. The branching inside `let_value` returns different `brake_cmd` values - both branches return the same sender type, so no type erasure is needed.
+The `task` is a sender. The pipeline consumes it with `then` and `let_value`. The branching inside `let_value` returns different `brake_cmd` values - both branches return the same sender type, so no type erasure is needed. When two branches return different sender types instead, `let_value` needs a sum type such as `exec::variant_sender` (proposed by Robert Leahy in [P4329R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4329r0.pdf)), and caller-owned I/O buffers must be lifted into `just` and `let_value` ([P4045R0](https://isocpp.org/files/papers/P4045R0.pdf) Section 3).
 
-### 13.3 Actuator Command
+### 12.3 Actuator Command
 
 A `task` that `co_await`s the collision pipeline and sends brake commands on a real-time scheduler.
 
@@ -1193,11 +1202,11 @@ task<actuator_result> actuate_brakes(
 }
 ```
 
-The pipeline from 13.2 is `co_await`ed inside a `task`. The brake command is issued on a real-time scheduler - a context transition from the sensor-processing context to the actuator context.
+The pipeline from 12.2 is `co_await`ed inside a `task`. The brake command is issued on a real-time scheduler - a context transition from the sensor-processing context to the actuator context.
 
-### 13.4 Failover
+### 12.4 Failover
 
-The `task` from 13.3 is used as a sender inside a pipeline that handles sensor failure with emergency braking.
+The `task` from 12.3 is used as a sender inside a pipeline that handles sensor failure with emergency braking.
 
 ```cpp
 auto safety_controller(
@@ -1233,9 +1242,9 @@ auto safety_controller(
 }
 ```
 
-Four layers. A sender pipeline containing a `task` containing a sender pipeline containing a `task` containing a sender pipeline. Each layer is individually reasonable - a natural application of the algorithms this tutorial has introduced. The structure is intuitive. The composition follows the patterns established in the preceding sections. The tutorial has, in a sense, been unnecessary - the Sub-Language is its own best teacher.
+Four layers. A sender pipeline containing a `task` containing a sender pipeline containing a `task` containing a sender pipeline. Each layer is individually reasonable - a natural application of the algorithms this tutorial has introduced. The structure is intuitive. The composition follows the patterns established in the preceding sections. The tutorial has, in a sense, been unnecessary - the Sub-Language is its own best teacher. Follow-on 2026 work from Robert Leahy explores serial sender chaining in [P4320R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4320r1.pdf) (`sequence`), reference completion forwarding in [P4288R2](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4288r2.pdf) and [P4293R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4293r0.pdf), and `when_all` edge cases in [P4217R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4217r1.pdf), [P4269R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4269r1.pdf), and [P4373R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4373r0.pdf).
 
-### 13.5 The Equivalent Program
+### 12.5 The Equivalent Program
 
 ```cpp
 task<actuator_result> safety_controller(
@@ -1267,13 +1276,13 @@ task<actuator_result> safety_controller(
 
 ---
 
-## 14. Real World Examples
+## 13. Real World Examples
 
-The following examples are drawn from the [stdexec](https://github.com/NVIDIA/stdexec)<sup>[25]</sup> reference implementation (whose algorithm customization model is addressed by [P3826R5](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3826r5.html) ("Fix Sender Algorithm Customization")<sup>[26]</sup>) and the [sender-examples](https://github.com/steve-downey/sender-examples)<sup>[27]</sup> repository. They demonstrate patterns that combine the algorithms from this tutorial into working code at a scale the reader may encounter in practice.
+The following examples are drawn from the [stdexec](https://github.com/NVIDIA/stdexec) reference implementation (whose algorithm customization model was fixed for C++26 by Eric Niebler in [P3826R5](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3826r5.html)) and Steve Downey's [sender-examples](https://github.com/steve-downey/sender-examples) repository. They demonstrate patterns that combine the algorithms from this tutorial into working code at a scale the reader may encounter in practice.
 
-### 14.1 The Backtracker
+### 13.1 The Backtracker
 
-A recursive tree search with continuation-passing failure recovery, drawn from [backtrack.cpp](https://github.com/steve-downey/sender-examples/blob/main/src/examples/backtrack.cpp)<sup>[28]</sup> in the sender-examples repository. The `search_tree` function traverses a binary tree looking for a node that satisfies a predicate. When a subtree yields no match, the failure continuation - itself a sender - takes over.
+A recursive tree search with continuation-passing failure recovery, drawn from [backtrack.cpp](https://github.com/steve-downey/sender-examples/blob/main/src/examples/backtrack.cpp) in the sender-examples repository. The `search_tree` function traverses a binary tree looking for a node that satisfies a predicate. When a subtree yields no match, the failure continuation - itself a sender - takes over.
 
 ```cpp
 using any_node_sender = any_sender_of<
@@ -1314,7 +1323,7 @@ auto search_tree(
 }
 ```
 
-The function is recursive Kleisli composition with type-erased return. Each recursive call nests another `let_value` lambda that captures and moves the failure sender. The reader must trace the `fail` parameter through three levels of `std::move` to understand which path executes. The `any_sender_of<>` type alias uses a type-erased sender facility<sup>[29]</sup> from [stdexec](https://github.com/NVIDIA/stdexec)<sup>[25]</sup> - it is not part of C++26. Without type erasure, the recursive return type would be infinite.
+The function is recursive Kleisli composition with type-erased return. Each recursive call nests another `let_value` lambda that captures and moves the failure sender. The reader must trace the `fail` parameter through three levels of `std::move` to understand which path executes. The `any_sender_of<>` type alias uses a type-erased sender facility from [any_sender_of.hpp](https://github.com/NVIDIA/stdexec/blob/main/include/exec/any_sender_of.hpp) in [stdexec](https://github.com/NVIDIA/stdexec) - it is not part of C++26. Without type erasure, the recursive return type would be infinite. Under `[dcl.spec.auto#13]` ([P4034R0](https://isocpp.org/files/papers/P4034R0.pdf)), returning deduced `auto` also prevents separate `.cpp` compilation, while erasing senders through `exec::any_sender` allocates twice per `read_some` operation in [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) Section 4.
 
 The equivalent program:
 
@@ -1334,9 +1343,9 @@ auto search_tree(auto test,
 }
 ```
 
-### 14.2 The `retry` Algorithm
+### 13.2 The `retry` Algorithm
 
-A complete sender algorithm implementation from [retry.hpp](https://github.com/NVIDIA/stdexec/blob/main/examples/algorithms/retry.hpp)<sup>[30]</sup> in the [stdexec](https://github.com/NVIDIA/stdexec)<sup>[25]</sup> examples. Where the preceding sections show how to *use* sender algorithms, this example shows how to *implement* one. The `retry` algorithm re-executes a sender whenever it completes with an error. The code uses stdexec extension types (`exec::receiver_adaptor`) and macros (`STDEXEC_TRY`, `STDEXEC_CATCH_ALL`) that are not part of the C++26 standard library. Some names appear unqualified because the original source uses `using namespace` directives omitted here for brevity.
+A complete sender algorithm implementation from [retry.hpp](https://github.com/NVIDIA/stdexec/blob/main/examples/algorithms/retry.hpp) in the [stdexec](https://github.com/NVIDIA/stdexec) examples. Where the preceding sections show how to *use* sender algorithms, this example shows how to *implement* one. The `retry` algorithm re-executes a sender whenever it completes with an error. The code uses stdexec extension types (`exec::receiver_adaptor`) and macros (`STDEXEC_TRY`, `STDEXEC_CATCH_ALL`) that are not part of the C++26 standard library, and `stdexec::sender_t` appears under its pre-[P4154R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4154r0.html) spelling (which C++26 renamed to `sender_tag`). Some names appear unqualified because the original source uses `using namespace` directives omitted here for brevity.
 
 ```cpp
 template <class Fun>
@@ -1482,84 +1491,73 @@ auto retry(F make_sender) -> task<T> {
 }
 ```
 
+### 13.3 Interfaces and Where Coroutines Bridge
+
+Ian Petersen's [P4223R2](https://isocpp.org/files/papers/P4223R2.html) cleanly separates virtual and header declarations from sender implementation types while deferring activation-frame allocation to `connect()` via `std::execution::get_frame_allocator` - a design explicitly inspired by the frame-allocator model in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) and [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) - so callers select the frame pool without polluting override signatures.
+
+```cpp
+struct kv_store {
+    virtual ~kv_store() = default;
+    virtual function<
+        sender_tag(std::string) const &,
+        completion_signatures<
+            set_value_t(
+                optional<string>),
+            set_error_t(
+                exception_ptr),
+            set_stopped_t()>>
+    get(std::string key) const = 0;
+};
+
+auto lookup_in(
+    kv_store const& store,
+    std::string key,
+    pmr::memory_resource& frames)
+{
+    return store.get(std::move(key))
+        | write_env(prop(
+            get_frame_allocator,
+            pmr::polymorphic_allocator<>(
+                &frames)));
+}
+```
+
+In [D4481R0](https://isocpp.org/files/papers/D4481R0.html) Section 3.1, Petersen candidly measures that even without heap allocations, `std::execution::function` executes 2,484 x86-64 instructions versus 732 synchronous instructions on a two-call GCC 13.3 cache miss (2,010 versus 589 on Clang 18.1). To close that instruction gap without `promise_type`, [D4471R0](https://isocpp.org/files/papers/D4471R0.html) and [D4482R0](https://isocpp.org/files/papers/D4482R0.html) sketch an eleven-step C++29 direct-style language and `operation_handle` C-ABI roadmap, adopting the thirty-algorithm table from earlier revisions of this paper as an acceptance suite.
+
+On shipping Clang, GCC, and MSVC compilers today, [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) shows a two-pointer `frame_cb` bridge that lets `std::execution` pipelines drive [Corosio](https://github.com/cppalliance/corosio) sockets without heap allocations or extra coroutine frames. Meanwhile, single-parameter `capy::task<T>` from [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) preserves an 8-byte separately compiled interface (running 6,400 loopback reads in 1,825.6 to 1,912.3 ns per operation without steady-state allocations) and invokes parallel `stdexec::bulk` offload on the same reactor queue.
+
 ---
 
-## 15. Conclusion
+## 14. Conclusion
 
 This tutorial has progressed from the simplest sender algorithm - `just(42)` - to a four-layer composition of sender pipelines and coroutines, and then to real-world algorithm implementations drawn from production repositories. Some readers may find the later examples challenging. There is no rush. The examples reward careful study and repeated reading. The Sender Sub-Language is C++26's asynchronous programming model - the standard's answer to structured concurrency and heterogeneous execution. The programmer who masters it has mastered the model the standard provides. With patience and practice, every pattern in this tutorial becomes familiar.
 
 There is something to be said for one size fits all. Every C++ developer learns the same abstractions. Every codebase uses the same patterns. Every team shares the same vocabulary for asynchronous programming. The consistency is real, and the predictability is a gift. For the programmer whose domain would benefit from a different model?
 
-The ecosystem provides.<sup>[[31]](https://corosio.org)</sup>
+[The ecosystem provides](https://corosio.org), bridging single-parameter coroutine networking from [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4045R0](https://isocpp.org/files/papers/P4045R0.pdf), and [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) directly to `std::execution`.
+
+---
+
+## Disclosure
+
+The author provides information and serves at the pleasure of the committee.
+
+Falco is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Capy](https://github.com/cppalliance/capy), and [Corosio](https://github.com/cppalliance/corosio).
+
+The author does not propose standardizing networking. Instead, the minimal path is to standardize the small _ContextAwaitable_ and executor surface in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), published in the same mailing, together with `frame_cb` in [P4126R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4126r1.pdf), and let the ecosystem compete to provide the bridges and I/O runtimes.
+
+Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
+
+This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4034R0](https://isocpp.org/files/papers/P4034R0.pdf), [P4045R0](https://isocpp.org/files/papers/P4045R0.pdf), [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf), and [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf).
+
+All original content in this paper is dedicated to the public domain under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). This dedication does not affect the non-exclusive rights already granted to ISO/IEC and INCITS through the author's participation in standards development. Anyone may freely reuse, adapt, or republish this material - in whole or in part - as tutorials, documentation, or other teaching materials, with or without attribution.
+
+This paper asks for nothing.
 
 ---
 
 ## Acknowledgments
 
-The authors thank the P2300R0 authors - Micha&lstrok; Dominiak, Georgy Evtushenko, Lewis Baker, Lucian Radu Teodorescu, Lee Howes, Kirk Shoop, Michael Garland, Eric Niebler, and Bryce Adelstein Lelbach - for building `std::execution` and for the theoretical depth that informs this tutorial. The authors also thank Dietmar K&uuml;hl and Maikel Nadolski for the `task` coroutine type, Steve Downey for the sender-examples that informed our understanding, and Peter Dimov for editorial guidance.
+The authors warmly thank the P2300R0 authors - Micha&lstrok; Dominiak, Georgy Evtushenko, Lewis Baker, Lucian Radu Teodorescu, Lee Howes, Kirk Shoop, Michael Garland, Eric Niebler, and Bryce Adelstein Lelbach - for building `std::execution` and for the theoretical depth that informs this tutorial.
 
----
-
-## References
-
-[1] [N5014](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/n5014.pdf). Thomas K&ouml;ppe (ed.). "Working Draft, Standard for Programming Language C++." 2025.
-
-[2] [P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html). Dietmar K&uuml;hl, Maikel Nadolski. "Add a Coroutine Task Type." 2025.
-
-[3] [Capy](https://github.com/cppalliance/capy). Vinnie Falco. Coroutine I/O primitives.
-
-[4] [Corosio](https://github.com/cppalliance/corosio). Vinnie Falco. Coroutine-native networking library.
-
-[5] Guy Steele and Gerald Sussman. [*The Lambda Papers*](https://en.wikisource.org/wiki/Lambda_Papers). MIT AI Memo series, 1975-1980.
-
-[6] Eugenio Moggi. ["Notions of Computation and Monads"](<https://doi.org/10.1016/0890-5401(91)90052-4>). *Information and Computation*, 1991.
-
-[7] Gordon Plotkin. ["Call-by-name, call-by-value and the lambda-calculus"](<https://doi.org/10.1016/0304-3975(75)90017-1>). *Theoretical Computer Science*, 1(2):125-159, 1975.
-
-[8] [SML/NJ](https://www.smlnj.org/). Standard ML of New Jersey.
-
-[9] [Chicken Scheme](https://www.call-cc.org/). Scheme implementation using CPS compilation.
-
-[10] [GHC](https://www.haskell.org/ghc/). Glasgow Haskell Compiler.
-
-[11] Bartosz Milewski. [*Category Theory for Programmers*](https://github.com/hmemcpy/milewski-ctfp-pdf). 2019.
-
-[12] Olivier Danvy and Andrzej Filinski. ["Abstracting Control"](https://doi.org/10.1145/91556.91622). *LFP*, 1990.
-
-[13] Timothy Griffin. ["A Formulae-as-Types Notion of Control"](https://doi.org/10.1145/96709.96714). *POPL*, 1990.
-
-[14] Simon Marlow (ed.). [*Haskell 2010 Language Report*](https://www.haskell.org/onlinereport/haskell2010/). 2010.
-
-[15] Philip Wadler. ["The Essence of Functional Programming"](https://doi.org/10.1145/143165.143169). *POPL*, 1992.
-
-[16] [P3941R4](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3941r4.html) - "Scheduler Affinity" (Dietmar K&uuml;hl, 2026).
-
-[17] [P4151R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4151r1.pdf) - "Rename affine_on" (Robert Leahy, 2026).
-
-[18] Robin Milner. *Communication and Concurrency*. Prentice Hall, 1989. ISBN 0-13-114984-9.
-
-[19] Jean-Yves Girard. ["Linear Logic"](<https://doi.org/10.1016/0304-3975(87)90045-4>). *Theoretical Computer Science*, 50(1):1-102, 1987.
-
-[20] W. Daniel Hillis and Guy L. Steele Jr. ["Data Parallel Algorithms"](https://doi.org/10.1145/7902.7903). *Communications of the ACM*, 29(12):1170-1183, 1986.
-
-[21] [P2079R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p2079r10.html). Lucian Radu Teodorescu, Ruslan Arutyunyan, Lee Howes, Michael Voss. "Parallel Scheduler." 2025.
-
-[22] Mads Tofte and Jean-Pierre Talpin. ["Implementation of the Typed Call-by-Value &lambda;-calculus using a Stack of Regions"](https://doi.org/10.1145/174675.177855). *POPL*, 1994.
-
-[23] [P3796R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3796r1.html). Dietmar K&uuml;hl. "Coroutine Task Issues." 2025.
-
-[24] [P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html) - "Task's Allocator Use" (Dietmar K&uuml;hl, 2026).
-
-[25] [stdexec](https://github.com/NVIDIA/stdexec). NVIDIA's reference implementation of `std::execution`.
-
-[26] [P3826R5](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3826r5.html). Eric Niebler. "Fix Sender Algorithm Customization." 2026.
-
-[27] [sender-examples](https://github.com/steve-downey/sender-examples). Steve Downey. Example code for C++Now talk.
-
-[28] [backtrack.cpp](https://github.com/steve-downey/sender-examples/blob/main/src/examples/backtrack.cpp). Backtracking search example in sender-examples.
-
-[29] [any_sender_of.hpp](https://github.com/NVIDIA/stdexec/blob/main/include/exec/any_sender_of.hpp). Type-erased sender facility in stdexec (not part of C++26).
-
-[30] [retry.hpp](https://github.com/NVIDIA/stdexec/blob/main/examples/algorithms/retry.hpp). Retry algorithm example in stdexec.
-
-[31] [Corosio](https://corosio.org). Coroutine-native networking for C++.
+The authors are especially grateful to Ian Petersen for [P4223R2](https://isocpp.org/files/papers/P4223R2.html) (`std::execution::function` and `get_frame_allocator`, generously acknowledging [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) and [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf)), for publishing clear callgrind measurements in [D4481R0](https://isocpp.org/files/papers/D4481R0.html), and for engaging directly with this tutorial's thirty-algorithm table in [D4482R0](https://isocpp.org/files/papers/D4482R0.html). We also thank Robert Leahy for his thoughtful 2026 sender improvements across [P3950R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3950r1.pdf), [P4282R3](https://isocpp.org/files/papers/P4282R3.pdf), [P3986R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3986r1.pdf), [P3373R4](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3373r4.pdf), and [P4354R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4354r0.pdf), Steve Downey for the `sender-examples` that informed our understanding, and Peter Dimov for editorial guidance. Dietmar K&uuml;hl and Maikel Nadolski specified `std::execution::task` in [P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html), and Dietmar K&uuml;hl authored [P3796R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3796r1.html), [P3941R4](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3941r4.html), [P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html), and [P4453R1](https://isocpp.org/files/papers/P4453R1.html).
