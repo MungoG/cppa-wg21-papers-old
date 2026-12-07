@@ -1,0 +1,289 @@
+---
+title: "Socket Networking With Boost.Corosio and std::execution"
+document: P4240R0
+date: 2026-12-06
+intent: info
+audience: LEWG
+reply-to:
+  - "Vinnie Falco <vinnie.falco@gmail.com>"
+---
+
+## Abstract
+
+We do not need to rebuild C++ networking on `std::execution` senders because a zero-allocation bridge already lets sender pipelines consume coroutine-native socket I/O directly.
+
+This paper reports findings from the [`example/execution`](https://github.com/cppalliance/corosio/tree/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution) interoperability suite in [Boost.Corosio](https://github.com/cppalliance/corosio) using [Boost.Capy](https://github.com/cppalliance/capy) and [`NVIDIA/stdexec`](https://github.com/NVIDIA/stdexec/tree/307b83c5689ea7c2e5b31561cdc428697705333e). A single bridge header, `corosio_exec`, uses Capy's two-pointer `frame_cb` layout so sender pipelines drive Corosio sockets, acceptors, DNS resolution, timers, and timeouts with zero coroutine frames and zero heap allocations across Clang, GCC, and MSVC. One coroutine networking stack gives protocol code separate compilation, natural loops, and lossless partial reads while serving `std::execution` callers with no penalty.
+
+---
+
+## 1. Introduction
+
+[P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) standardizes `std::execution` for structured concurrency and parallel compute graphs. [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) specifies the _ContextAwaitable_ protocol and coroutine-free `work` layer, and [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) documents its design rationale.
+
+A common worry in WG21 is that building networking on coroutine awaitables leaves `std::execution` users unable to drive sockets from sender pipelines. That worry suggests the standard needs a second networking stack written directly around senders.
+
+The five working socket demos in [`example/execution`](https://github.com/cppalliance/corosio/tree/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution) test that claim over real IOCP, `epoll`, `kqueue`, and `io_uring` sockets:
+
+| Demo | Guide | What It Demonstrates |
+|---|---|---|
+| [`corosio_example_exec_demo_1`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/CMakeLists.txt#L51) | [Unified queue and echo server](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_1_work_queue_and_echo_server.md) | `io_context` running senders, callbacks, and coroutines; pure-sender echo server |
+| [`corosio_example_exec_demo_2`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/CMakeLists.txt#L52-L55) | [HTTP/1.1 client and lossless I/O](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_2_http_client.md) | Pure-sender HTTP `GET` client vs. [`capy::task`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/task.hpp#L126), timeouts, 4-way `(ec, n)` adapters |
+| [`corosio_example_exec_demo_3`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/CMakeLists.txt#L56-L58) | [Fan-out and compute offload](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_3_when_all_and_compute_offload.md) | `when_all` fan-out, sibling socket stop, zero-copy `bulk` compute offload |
+| [`corosio_example_exec_demo_4`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/CMakeLists.txt#L59-L61) | [Allocators and telemetry](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_4_allocators_and_telemetry.md) | Stack-PMR `get_allocator`, foreign `sync_wait`, `sizeof` and fast-path timings |
+| [`corosio_example_exec_demo_5`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/CMakeLists.txt#L62-L64) | [Dynamic `counting_scope`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_5_counting_scope.md) | Runtime-sized socket scopes with [`stdexec::counting_scope`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/stdexec/__detail/__counting_scopes.hpp#L793) and `root_work_base` |
+
+All five demos compile as C++23 via [`example/execution/CMakeLists.txt`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/CMakeLists.txt) and connect to `NVIDIA/stdexec` solely through [`corosio_exec.hpp`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp).
+
+---
+
+## 2. What `corosio_exec` Is and How the Zero-Allocation Bridge Works
+
+`Boost.Capy` and `Boost.Corosio` have zero dependency on `<stdexec/execution.hpp>` in their core headers. [`corosio_exec.hpp`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp) is a standalone bridge header in namespace `corosio_exec` that wraps Corosio's existing _ContextAwaitable_ sockets, DNS resolver, acceptors, timers, and timeouts into `std::execution` senders and schedulers.
+
+The bridge allocates zero heap memory and zero coroutine frames because it exploits a single ABI layout fact. Across MSVC, GCC, and Clang, every C++20 coroutine frame starts with two function pointers, `resume` and `destroy`. Capy models that prefix in [`capy::frame_cb`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/work.hpp#L47), whose standardization is proposed in [P4126R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4126r1.pdf), and exposes it through [`capy::root_work_base`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/root_promise_base.hpp#L244):
+
+1. [`corosio_exec::as_sender`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1013) wraps any single-outcome Corosio awaitable inside an immovable [`awaitable_op_state`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L641) deriving from `capy::root_work_base`.
+2. Inside `start()`, `bind_chain` stores the executor, stop token, and frame allocator in [`await_context`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/await_context.hpp#L52), and calls [`capy::to_coroutine_handle`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/coro_chain.hpp#L56) to form a synthetic `std::coroutine_handle<>` pointing directly at the operation state's `frame_cb`.
+3. Corosio's `await_suspend(h, &env)` sees a standard handle and submits the OS reactor operation unchanged. When I/O completes, the reactor resumes `frame_cb::resume`, which invokes `await_resume()` and signals `set_value`, `set_error`, or `set_stopped` with no coroutine ever created.
+
+This single `frame_cb` bridge turns every existing Corosio primitive into a `std::execution` sender with a few one-line wrappers in [`corosio_exec.hpp`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1217-L1241):
+
+```cpp
+inline auto async_connect(corosio::tcp_socket& sock, corosio::endpoint ep)
+{
+    return as_sender(sock.connect(ep));
+}
+
+inline auto async_accept(
+    corosio::tcp_acceptor& acc, corosio::tcp_socket& peer)
+{
+    return as_sender(acc.accept(peer));
+}
+
+template<class Rep, class Period>
+auto async_delay(std::chrono::duration<Rep, Period> dur)
+{
+    return as_sender(corosio::delay(dur));
+}
+```
+
+Socket reads and writes present one subtle channel rule. A [`read_some`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/include/boost/corosio/io/io_read_stream.hpp#L130) call returns [`capy::results`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/results.hpp#L54)`<std::size_t>` because a stream often transfers bytes before hitting [`capy::cond::eof`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/cond.hpp#L44) or `connection_reset`. In `std::execution`, an operation fires either `set_value` or `set_error`, never both, so splitting `(ec, n)` automatically across two channels would silently drop partial bytes.
+
+To prevent silent data loss, `as_sender` rejects compound `(error_code, ...)` awaitables with `static_assert` as analyzed in [P4093R2](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4093r2.pdf). `corosio_exec` then gives sender callers two zero-allocation alternatives built on the same `frame_cb` bridge:
+
+- [`out_awaitable`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1145), used by [`async_read_some`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1178), [`async_write_some`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1186), [`async_resolve`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1194), [`async_read_some_for`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1206), and [`async_write`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1246), stores the transferred count into caller storage before returning `error_code` through [`awaitable_sender_base`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L955).
+- [`as_results_sender`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1130) returns [`results_awaitable_sender`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1088), which wraps `sock.read_some(buf)` directly and delivers `[ec, n]` intact on `set_value`.
+
+Inside [`demo_2_http_client.cpp`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_2_http_client.cpp), all four ways to read partial socket streams produce identical `sizeof` footprints across Clang, GCC, and MSVC:
+
+| Pattern | Mechanism | `sizeof` | Partial-Bytes Delivery |
+|---|---|---|---|
+| `sock.read_some(buf)` | Native awaitable with `co_await` | 56 bytes | Unpacked directly into `[rec, rn]` |
+| `async_read_some(..., &n)` | `out_awaitable` side-channel pointer | 64 bytes | Caller reads `*out` inside `upon_error` |
+| `as_results_sender` | `results_awaitable_sender` on `set_value` | 56 bytes | Delivers `[ec, n]` together on `set_value` |
+| `capy::task<std::error_code>` | Coroutine via [`defer_awaitable`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1064) | 8 bytes | Handles `[ec, n]` internally, returns `ec` |
+
+---
+
+## 3. Real HTTP Pipelines Show Why Networking Starts With Coroutines
+
+Because `corosio_exec` bridges every socket primitive at zero cost, we can build an entire HTTP/1.1 `GET` client as a pure sender pipeline with zero coroutines and compare it directly against `capy::task`. In [`demo_2_http_client.cpp`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_2_http_client.cpp), [`make_http_get_sender`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_2_http_client.cpp#L165) fetches live responses from `http://boost.org/` and tests loopback [`corosio::tcp_server`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/include/boost/corosio/tcp_server.hpp#L101) failures across [`corosio::resolver`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/include/boost/corosio/resolver.hpp#L197), `connection_refused`, [`corosio::timeout`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/include/boost/corosio/timeout.hpp#L66) emitting [`capy::cond::timeout`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/cond.hpp#L69), and [`corosio::delay`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/include/boost/corosio/delay.hpp#L349) stop-token cancellation:
+
+```cpp
+auto make_http_get_sender(http_client_state& st)
+{
+    return /* async_resolve + multi-endpoint async_connect_for omitted */
+        corosio_exec::async_write(
+            st.sock, capy::const_buffer(st.request.data(), st.request.size()),
+            &st.total_written)
+        | ex::let_value([&st]() {
+            return exec::repeat_until(
+                ex::let_value(ex::just(), [&st]() {
+                    return corosio_exec::async_read_some_for(
+                        st.sock, capy::mutable_buffer(st.buf.data(), st.buf.size()),
+                        &st.chunk_read, st.read_timeout);
+                })
+                | ex::then([&st]() noexcept {
+                    st.response.append(st.buf.data(), st.chunk_read);
+                    st.chunk_read = 0;
+                    return false;
+                })
+                | ex::upon_error([&st](auto&& e) noexcept {
+                    if(st.chunk_read > 0)
+                    {
+                        st.response.append(st.buf.data(), st.chunk_read);
+                        st.chunk_read = 0;
+                    }
+                    if constexpr (std::is_same_v<
+                                      std::decay_t<decltype(e)>, std::error_code>)
+                    {
+                        if(e == capy::cond::eof)
+                            return true;
+                        st.read_ec = e;
+                    }
+                    return true;
+                }));
+        })
+        | ex::let_value([&st]() {
+            return corosio_exec::split_ec(
+                ex::just() | ex::then([&st]() noexcept -> std::error_code {
+                    return st.read_ec;
+                }));
+        });
+}
+```
+
+Now read the exact same connect, write, and chunked read loop written as a `capy::task` coroutine in [`demo_2_http_client.cpp`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_2_http_client.cpp#L690-L711):
+
+```cpp
+capy::task<std::error_code> http_read_task(
+    corosio::tcp_socket& sock,
+    corosio::endpoint ep,
+    std::string_view req,
+    std::string& out)
+{
+    auto [cec] = co_await sock.connect(ep);
+    if(cec)
+        co_return cec;
+    auto [wec, wn] = co_await capy::write(
+        sock, capy::const_buffer(req.data(), req.size()));
+    if(wec)
+        co_return wec;
+    char buf[4096];
+    for(;;)
+    {
+        auto [rec, rn] = co_await sock.read_some(
+            capy::mutable_buffer(buf, sizeof(buf)));
+        out.append(buf, rn);
+        if(rec)
+            co_return rec == capy::cond::eof ? std::error_code{} : rec;
+    }
+}
+```
+
+Both versions run on the same reactor, yet building networking on senders forces three penalties that coroutines avoid:
+
+1. **Header-only expression templates or heap erasure:** `make_http_get_sender` returns an unnameable `auto` type, forcing HTTP, TLS, and database protocols into header-only templates unless type-erased. `http_read_task` returns a concrete 8-byte `capy::task<std::error_code>` declared in a header and compiled in a `.cpp` file.
+2. **Non-standard loop combinators and external state bags:** C++26 `std::execution` has no loop algorithm, so pure-sender socket code relies on [`exec::repeat_until`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/exec/repeat_until.hpp#L336) and manual state structs such as [`http_client_state`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_2_http_client.cpp#L128). Coroutines use standard `for(;;)` loops and frame-local variables.
+3. **Channel plumbing for partial transfers:** Pure-sender reads require `&st.chunk_read` side channels and `upon_error` recovery blocks, whereas `auto [rec, rn]` in a coroutine handles partial bytes naturally before testing `rec`.
+
+---
+
+## 4. Separate Compilation and Performance Across Three Compilers
+
+Type-erasing a sender across a `.cpp` boundary with [`exec::any_sender`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/exec/any_sender_of.hpp#L668) triggers heap allocation once the wrapped operation state outgrows its 64-byte small buffer. In Capy, `std::coroutine_handle<>` already type-erases the continuation, so [`capy::executor_ref`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/executor_ref.hpp#L118) type-erases any executor in two pointers and keeps `capy::task` separately compiled with zero steady-state allocations.
+
+[`demo_4_allocators_and_telemetry.cpp`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_4_allocators_and_telemetry.cpp) shows that `std::execution` callers can even drive nested socket coroutines directly from a stack arena with zero heap calls. `defer_awaitable` reads [`stdexec::get_allocator`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/stdexec/__detail/__queries.hpp#L109) inside `start()`, installs it into [`get_current_frame_allocator`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/frame_allocator.hpp#L117), and constructs [`outer_socket_read`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_4_allocators_and_telemetry.cpp#L281) `->` [`inner_socket_read`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_4_allocators_and_telemetry.cpp#L274) inside an 8 KB stack buffer without `allocator_arg_t` parameters, per [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf), or `task<T, Environment>` types, per [P4089R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r0.pdf):
+
+```cpp
+std::array<std::byte, 8192> stack_arena{};
+std::pmr::monotonic_buffer_resource mono(
+    stack_arena.data(), stack_arena.size(), std::pmr::null_memory_resource());
+corosio_exec::tracking_memory_resource tracker(&mono);
+std::pmr::polymorphic_allocator<std::byte> alloc(&tracker);
+
+auto out = corosio_exec::run_sender(
+    ioc,
+    ex::write_env(
+        corosio_exec::defer_awaitable([&]() {
+            return outer_socket_read(srv_sock, rx_buf, sizeof(rx_buf), rx_n);
+        }),
+        ex::prop{ex::get_allocator, alloc}));
+```
+
+Both normal completion and abrupt `~io_context()` teardown record zero global `::operator new` calls and zero leaked blocks in [`tracking_memory_resource`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L138). When [`stdexec::sync_wait`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/stdexec/__detail/__sync_wait.hpp#L503) runs on a foreign `run_loop`, `awaitable_op_state` adapts it through [`scheduler_executor`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L495) using direct `connect` and `start`.
+
+Using [`scoped_new_audit`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_4_allocators_and_telemetry.cpp#L92) and a 6,400-operation pre-filled loopback socket benchmark on Windows Release builds, we measured sizes, global `new` counts, and latency across Clang, GCC, and MSVC:
+
+| Measurement | Clang | GCC | MSVC |
+|---|---|---|---|
+| `io_scheduler::schedule()` op size and `new` calls | 64B, 0 | 64B, 0 | 64B, 0 |
+| `async_read_some` op size and `new` calls | 368B, 0 | 368B, 0 | 368B, 0 |
+| Inline `connect` + write + `repeat_until` pipe | 888B, 0 | 1000B, 0 | 888B, 0 |
+| Type-erased `exec::any_sender` `read_some` | 184B, 2 | 192B, 2 | 184B, 2 |
+| Foreign `sync_wait` [`holder`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L534) `new` calls | 1 | 2 | 2 |
+| Warmed `capy::task<capy::results<std::size_t>>` | 8B, 0 | 8B, 0 | 8B, 0 |
+| Fast-path `capy::task` time and allocs | 1825.6 ns/op, 0 | 1912.3 ns/op, 0 | 1847.8 ns/op, 0 |
+| Fast-path pure `stdexec` time and allocs | 1914.5 ns/op, 0 | 2009.6 ns/op, 0 | 1965.0 ns/op, 0 |
+
+The `frame_cb` bridge in `async_read_some` and the inline sender pipeline achieves zero global allocations, `exec::any_sender` allocates twice across `.cpp` boundaries, and `capy::task` keeps an 8-byte separately compiled boundary at zero allocations while outperforming `exec::repeat_until` on all three toolchains.
+
+---
+
+## 5. One Reactor Queue and Parallel Compute Offload
+
+`std::execution` excels at static fan-out and parallel CPU or GPU compute offload, and [`corosio::io_context`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/include/boost/corosio/io_context.hpp#L249) hosts both models on one queue.
+
+In [`demo_1_work_queue_and_echo_server.cpp`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_1_work_queue_and_echo_server.cpp), [`corosio_exec::io_scheduler`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L236) embeds [`capy::work_node`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/work.hpp#L70) inside its [`schedule_op`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L240) using C++26 member `get_completion_signatures`, `connect`, `start`, and `query` per [P3164R4](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3164r4.html). That single queue runs `stdexec::schedule()`, intrusive [`intrusive_work_item`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_1_work_queue_and_echo_server.cpp#L53) callbacks, `capy::task` writes via [`capy::write`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/io/write.hpp#L96), and pure-sender reads in FIFO order, and scales into the 4-slot concurrent [`sender_echo_server`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_1_work_queue_and_echo_server.cpp#L820) over [`pop_slot_sender`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_1_work_queue_and_echo_server.cpp#L549). During abrupt `~io_context()` teardown, queued sender receivers receive `set_stopped()`, and a parked [`deep_socket_a`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_1_work_queue_and_echo_server.cpp#L176) `->` [`deep_socket_b`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_1_work_queue_and_echo_server.cpp#L166) `->` [`deep_socket_c`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_1_work_queue_and_echo_server.cpp#L151) chain owning a live [`corosio::tcp_socket`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/include/boost/corosio/tcp_socket.hpp#L70) unwinds innermost-first before socket services stop.
+
+[`demo_3_when_all_and_compute_offload.cpp`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_3_when_all_and_compute_offload.cpp) shows bidirectional fan-out and parallel offload over live sockets:
+
+- **Scatter-gather fan-out:** Four [`make_ping_sender`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_3_when_all_and_compute_offload.cpp#L192) requests in a stack `std::array` execute through [`stdexec::when_all`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/stdexec/__detail/__when_all.hpp#L352) with zero `std::shared_ptr`, and a 40 ms branch timeout cancels its parked sibling socket cleanly.
+- **Zero-copy pure-sender offload:** A pure-sender server slices a 4 KB socket payload into `std::span<char const>` views, holds [`capy::work_guard`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/work_guard.hpp#L64) across [`stdexec::continues_on`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/stdexec/__detail/__continues_on.hpp#L518) onto [`exec::static_thread_pool`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/exec/static_thread_pool.hpp#L1823), computes parallel FNV-1a digests via [`stdexec::bulk`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/stdexec/__detail/__bulk.hpp#L548), returns to `io_scheduler`, and keeps `std::error_code` I/O errors distinct from `std::exception_ptr` compute faults.
+- **Coroutine servers calling parallel compute:** Inside [`offload_worker`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_3_when_all_and_compute_offload.cpp#L588), a `capy::task` worker awaits parallel `stdexec::bulk` work directly through [`await_sender`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1685), per [P4092R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4092r1.pdf), with automatic `work_guard` tracking, standard `try`/`catch`, and automatic resumption onto `io_context`:
+
+```cpp
+auto computed = co_await corosio_exec::await_sender(
+    ex::starts_on(pool_.get_scheduler(), ex::just())
+    | ex::bulk(ex::par, num_blocks, [&](int idx) noexcept {
+        auto i = static_cast<std::size_t>(idx);
+        pool_tids[i] = std::this_thread::get_id();
+        hashes[i] = compute_fnv1a(
+            payload.data() + i * block_size, block_size);
+    })
+    | ex::then([&]() noexcept { return hashes; }));
+```
+
+---
+
+## 6. Dynamic Concurrency With `counting_scope`
+
+[`demo_5_counting_scope.cpp`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_5_counting_scope.cpp) compares runtime-sized socket lifetimes across both models:
+
+- **Pure-sender dynamic scope:** [`test_stdexec_counting_scope`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_5_counting_scope.cpp#L105) spawns sender client sessions into `stdexec::counting_scope` via [`stdexec::spawn`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/stdexec/__detail/__spawn.hpp#L301), following [P3149R11](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3149r11.html), and cancels parked socket reads with `scope.request_stop()`.
+- **Coroutine dynamic scope:** [`corosio_exec::counting_scope`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1812) embeds `capy::root_work_base` and [`capy::coro_chain`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/coro_chain.hpp#L112) inside each [`branch`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/corosio_exec.hpp#L1823), allocating from the active [`frame_allocator`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/await_context.hpp#L64) with zero trampoline frames:
+
+```cpp
+corosio_exec::counting_scope scope;
+scope.spawn(ctx.get_executor(), scope_deep_a(ctx, ep_dest, log_out, conn_out));
+scope.spawn(ctx.get_executor(), scope_deep_a(ctx, ep_dest, log_out, conn_out));
+co_await scope.join();
+```
+
+[`test_root_work_counting_scope`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_5_counting_scope.cpp#L372) spawns mixed `capy::task` socket branches and `stdexec::bulk` offloads together, cancels parked sibling sockets when a branch throws `std::runtime_error`, and unwinds two [`scope_deep_a`](https://github.com/cppalliance/corosio/blob/e883991c9b37281d19b2452143e31ec9e1ce772a/example/execution/demo_5_counting_scope.cpp#L362) socket stacks plus the caller on `scope.join()` during abrupt `~io_context()` teardown with zero `std::terminate`.
+
+---
+
+## 7. Why One Coroutine I/O Foundation Serves Both Worlds
+
+Building networking libraries around _ContextAwaitable_ coroutines does not shut out `std::execution`, and it avoids duplicating the networking stack:
+
+| Role in Application | Primary Mechanism | Bridge Benefit |
+|---|---|---|
+| Socket protocols and `.cpp` libraries | `capy::task` + _ContextAwaitable_ | 8B handle, `executor_ref` erasure, `for`/`try`/`catch`, zero warmed allocs |
+| Sender pipelines driving sockets | `corosio_exec` via `frame_cb` | Zero heap allocs and zero coroutine frames via `as_sender` and `out_awaitable` |
+| Fan-out and parallel CPU or GPU work | `stdexec::when_all` + `bulk` | Composes inside `capy::task` via `await_sender` on one reactor |
+| Dynamic mixed socket and compute work | `corosio_exec::counting_scope` | `root_work_base` and `coro_chain` with clean mid-flight teardown |
+
+Sender users consume Corosio's existing socket, resolver, acceptor, and timer implementations today with zero extra allocations, while coroutine users keep separate compilation, lossless `[ec, n]` control flow, and fast-path parity across Clang, GCC, and MSVC.
+
+---
+
+## 8. Conclusion
+
+Five runnable socket demos across Clang, GCC, and MSVC show that coroutine-native _ContextAwaitable_ I/O gives networking libraries separate compilation, clean control flow, lossless `(ec, n)` reads, and zero-allocation fast paths without disadvantaging `std::execution`. Using the two-pointer `frame_cb` bridge in `corosio_exec`, sender pipelines already consume Corosio sockets at zero heap allocations and zero coroutine frames today, while coroutines invoke parallel `std::execution` compute graphs on the same `corosio::io_context` reactor.
+
+The author does not propose standardizing networking. Instead, the minimal path is to standardize the small _ContextAwaitable_ and executor surface in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), published in the same mailing, together with `frame_cb` in [P4126R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4126r1.pdf), and let the ecosystem compete to provide the bridges and I/O runtimes.
+
+---
+
+## Disclosure
+
+The author provides information and serves at the pleasure of the committee.
+
+The author developed and maintains [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio) and believes coroutine-native I/O is a practical foundation for networking in C++.
+
+Coroutine-native I/O and `std::execution` are complementary. Each serves the domain where its design choices pay off.
+
+This paper asks for nothing.
+
