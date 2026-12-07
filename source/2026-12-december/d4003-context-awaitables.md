@@ -24,9 +24,9 @@ The _ContextAwaitable_ protocol delivers three things at every suspension point:
 
 ### R4: December 2026
 
-* Renamed protocol symbols to match Capy: `_IoAwaitable_` to `_ContextAwaitable_`, `_IoRunnable_` to `_ContextRunnable_`, `io_env` to `await_context`, `io_awaitable_promise_base` to `context_awaitable_promise_base`, `get_cached_frame_allocator` / `set_cached_frame_allocator` to `get_current_frame_allocator` / `set_current_frame_allocator`, and `get_io_executor` to `get_context_executor`.
+* Renamed protocol symbols to match Capy: _IoAwaitable_ to _ContextAwaitable_, _IoRunnable_ to _ContextRunnable_, `io_env` to `await_context`, `io_awaitable_promise_base` to `context_awaitable_promise_base`, `get_cached_frame_allocator` / `set_cached_frame_allocator` to `get_current_frame_allocator` / `set_current_frame_allocator`, and `get_io_executor` to `get_context_executor`.
 * Replaced `continuation` with the unified `work` and `chain` hierarchy (`work_node`, `work_item`, `work_queue`, `coro_chain`, `chain_state`, `root_promise_base`, and `root_work_base`).
-* Updated `Executor` to `dispatch(coro_chain&&)` and `post(work_item&&)` so coroutines, native I/O operations, senders, and callbacks share one queue and RAII teardown model.
+* Updated _Executor_ to `dispatch(coro_chain&&)` and `post(work_item&&)` so coroutines, native I/O operations, senders, and callbacks share one queue and RAII teardown model.
 * Added Section 7 "One Operation Type Satisfies Both Protocols - Senders and Callbacks": the _AwaitableSender_ concept and `awaitable_sender_base` mixin prototyped in Capy, plus non-coroutine callback compatibility (such as Boost.Asio and BDE), citing [P4126R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4126r1.pdf) for `frame_cb` standardization.
 * Rewrote Abstract and Conclusion, updated Sections 2-6 with specific cross-references, moved Disclosure to the end, removed Suggested Straw Poll and References, switched to inline hyperlinks with minimal parentheticals, and compressed the text for ESL readers.
 
@@ -439,7 +439,7 @@ This model also fits beneath TAPS-shaped networking APIs such as [P3482R1](https
 
 Adopting _ContextAwaitable_ does not isolate I/O from `std::execution` or from existing callback-driven codebases. Because the protocols require no conflicting members, one operation type can serve coroutines, [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) senders, and callbacks at zero extra allocation.
 
-### 7.1 `std::execution` Senders (`AwaitableSender`)
+### 7.1 `std::execution` Senders (_AwaitableSender_)
 
 In [Capy](https://github.com/cppalliance/capy) (`example/awaitable-sender`), an operation type can satisfy both _ContextAwaitable_ and `std::execution::sender`:
 
@@ -481,12 +481,12 @@ For consuming senders from coroutines, see [P4092R1](https://www.open-std.org/jt
 
 Previously, bridging an awaitable to a sender cost one trampoline coroutine frame. In Capy, `root_work_base<Derived>` removes that frame by using `frame_cb` and `to_coroutine_handle(frame_cb&)` (whose language and ABI standardization is proposed separately in [P4126R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4126r1.pdf)).
 
-`root_work_base` embeds a `chain_state` and `await_context` and exposes a synthetic `std::coroutine_handle<>` pointing to `frame_cb`. When `bind_chain` starts a `ContextAwaitable`, the child sees a normal handle and `await_context`, and calls `on_resume()` on completion or `on_abandon()` (mapping to `set_stopped()` for senders) on shutdown. Receivers that supply `get_context_executor` cross with zero heap allocations.
+`root_work_base` embeds a `chain_state` and `await_context` and exposes a synthetic `std::coroutine_handle<>` pointing to `frame_cb`. When `bind_chain` starts a _ContextAwaitable_, the child sees a normal handle and `await_context`, and calls `on_resume()` on completion or `on_abandon()` (mapping to `set_stopped()` for senders) on shutdown. Receivers that supply `get_context_executor` cross with zero heap allocations.
 
 The exact same coroutine-free `work` layer serves callback-driven codebases such as Boost.Asio and Bloomberg BDE:
 
 - **Mixed queues (`work_node`, `work_item`, `work_queue`):** Arena-allocated callbacks (using a `std::pmr::memory_resource`, such as BDE's `bslma::Allocator`) and [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) `schedule` operation states derive from `work_node` and enter `Executor::post(work_item&&)` and `work_queue` alongside `coro_chain`s with zero `<coroutine>` dependency and zero pointer-tagging.
-- **Asio and BDE bridges:** `coro_chain` and `work_item` provide `operator()()`, so `asio::post(ioc, std::move(chain))` submits and cleans up chains directly. In the reverse direction, callback code and Asio `AsyncReadStream` / `AsyncWriteStream` wrappers derive from `root_work_base` to await any `ContextAwaitable` without allocating a coroutine trampoline frame.
+- **Asio and BDE bridges:** `coro_chain` and `work_item` provide `operator()()`, so `asio::post(ioc, std::move(chain))` submits and cleans up chains directly. In the reverse direction, callback code and Asio `AsyncReadStream` / `AsyncWriteStream` wrappers derive from `root_work_base` to await any _ContextAwaitable_ without allocating a coroutine trampoline frame.
 
 ---
 
