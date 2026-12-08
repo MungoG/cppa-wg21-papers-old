@@ -1524,7 +1524,7 @@ auto lookup_in(
 
 In [D4481R0](https://isocpp.org/files/papers/D4481R0.html) Section 3.1, Petersen candidly measures that even without heap allocations, `std::execution::function` executes 2,484 x86-64 instructions versus 732 synchronous instructions on a two-call GCC 13.3 cache miss (2,010 versus 589 on Clang 18.1). To close that instruction gap without `promise_type`, [D4471R0](https://isocpp.org/files/papers/D4471R0.html) and [D4482R0](https://isocpp.org/files/papers/D4482R0.html) sketch an eleven-step C++29 direct-style language and `operation_handle` C-ABI roadmap, adopting the thirty-algorithm table from earlier revisions of this paper as an acceptance suite.
 
-On shipping Clang, GCC, and MSVC compilers today, [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) shows an opaque `frame_cb` bridge that lets `std::execution` pipelines drive [Corosio](https://github.com/cppalliance/corosio) sockets without heap allocations or extra coroutine frames. Meanwhile, single-parameter `capy::task<T>` from [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) preserves an 8-byte separately compiled interface (running 6,400 loopback reads in 1,825.6 to 1,912.3 ns per operation without steady-state allocations) and invokes parallel `stdexec::bulk` offload on the same reactor queue.
+On shipping Clang, GCC, and MSVC compilers today, [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) shows an opaque `frame_cb` bridge that lets `std::execution` pipelines drive [Corosio](https://github.com/cppalliance/corosio) sockets without heap allocations or extra coroutine frames. Meanwhile, single-parameter `capy::task<T>` from [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) preserves an 8-byte separately compiled interface (running 6,400 loopback reads in 1,911.8 to 2,029.8 ns per operation without steady-state allocations) and invokes parallel `stdexec::bulk` offload on the same reactor queue.
 
 ---
 
@@ -1544,7 +1544,7 @@ The author provides information and serves at the pleasure of the committee.
 
 Falco is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Capy](https://github.com/cppalliance/capy), and [Corosio](https://github.com/cppalliance/corosio).
 
-The author does not propose standardizing networking. Instead, the minimal path is to standardize the small _ContextAwaitable_ and executor surface in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), published in the same mailing, together with `frame_cb` in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), and let the ecosystem compete to provide the bridges and I/O runtimes.
+The author does not propose standardizing networking. Instead, the minimal _ContextAwaitable_ and executor surface documented in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), published in the same mailing, together with the `frame_cb` design explored in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), allows the ecosystem to compete in providing bridges and I/O runtimes.
 
 Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
 

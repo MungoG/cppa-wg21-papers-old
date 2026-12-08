@@ -17,6 +17,7 @@
 #include <memory_resource>
 #include <optional>
 #include <stop_token>
+#include <tuple>
 #include <type_traits>
 #include <typeinfo>
 #include <utility>
@@ -109,15 +110,22 @@ class frame_cb;
 
 namespace detail {
 
-template<void (*Fn)(frame_cb*)>
+template<auto Fn>
 inline constexpr bool is_nonnull_frame_cb_v = true;
 
 template<>
-inline constexpr bool is_nonnull_frame_cb_v<nullptr> = false;
+inline constexpr bool is_nonnull_frame_cb_v<
+    static_cast<void (*)(frame_cb*)>(nullptr)> = false;
+
+template<>
+inline constexpr bool is_nonnull_frame_cb_v<
+    static_cast<void (*)(frame_cb*) noexcept>(nullptr)> = false;
 
 } // namespace detail
 
-template<void (*Resume)(frame_cb*), void (*Destroy)(frame_cb*)>
+template<void (*Resume)(frame_cb*), void (*Destroy)(frame_cb*) noexcept>
+    requires (detail::is_nonnull_frame_cb_v<Resume> &&
+              detail::is_nonnull_frame_cb_v<Destroy>)
 struct frame_cb_target {};
 
 class frame_cb
@@ -125,7 +133,7 @@ class frame_cb
 #if defined(__clang__) && (defined(__i386__) || defined(_M_IX86))
     using coro_fn_t = void (__attribute__((fastcall)) *)(frame_cb*);
 
-    template<void (*Fn)(frame_cb*)>
+    template<auto Fn>
     static void __attribute__((fastcall)) abi_thunk(frame_cb* p)
     {
         Fn(p);
@@ -137,8 +145,11 @@ class frame_cb
     [[maybe_unused]] coro_fn_t resume_;
     [[maybe_unused]] coro_fn_t destroy_;
 
+protected:
+    ~frame_cb() = default;
+
 public:
-    template<void (*Resume)(frame_cb*), void (*Destroy)(frame_cb*)>
+    template<void (*Resume)(frame_cb*), void (*Destroy)(frame_cb*) noexcept>
     explicit constexpr frame_cb(
         [[maybe_unused]] frame_cb_target<Resume, Destroy> target) noexcept
 #if defined(__clang__) && (defined(__i386__) || defined(_M_IX86))
@@ -941,7 +952,8 @@ struct [[nodiscard]] task
             }
 
             template<class Promise>
-            auto await_suspend(std::coroutine_handle<Promise> h) noexcept
+            auto await_suspend(std::coroutine_handle<Promise> h)
+                noexcept(noexcept(a_.await_suspend(h, p_->environment())))
             {
                 return a_.await_suspend(h, p_->environment());
             }
@@ -1197,27 +1209,30 @@ class counting_scope
     std::stop_source stop_;
     coro_chain joiner_;
 
-    template<ContextRunnable Task>
-    struct branch final : root_work_base<branch<Task>>
+    template<Executor Ex, ContextRunnable Task>
+    struct branch final : root_work_base<branch<Ex, Task>>
     {
         counting_scope* scope_;
         std::pmr::memory_resource* mr_;
+        Ex ex_;
         std::optional<Task> task_;
 
-        branch(counting_scope* s, std::pmr::memory_resource* mr, Task t)
-            : scope_(s), mr_(mr), task_(std::move(t))
+        branch(counting_scope* s, std::pmr::memory_resource* mr, Ex ex, Task t)
+            : scope_(s), mr_(mr), ex_(std::move(ex)), task_(std::move(t))
         {
         }
 
-        void start(executor_ref ex)
+        void start()
         {
-            auto root_h = this->bind_chain(ex, scope_->stop_.get_token(), mr_);
+            executor_ref ex_ref(ex_);
+            auto root_h = this->bind_chain(
+                ex_ref, scope_->stop_.get_token(), mr_);
             auto task_h = task_->handle();
             task_h.promise().set_continuation(root_h);
             task_h.promise().set_environment(&this->env_);
             coro_chain c = this->env_.park(task_h);
             try {
-                ex.post(std::move(c));
+                ex_ref.post(std::move(c));
             } catch (...) {
                 std::ignore = c.release();
                 task_.reset();
@@ -1242,11 +1257,11 @@ class counting_scope
 
         void finish(bool abandoned) noexcept
         {
-        auto* s = scope_;
-        auto* mr = mr_;
-        std::pmr::polymorphic_allocator<>(mr).delete_object(this);
-        s->on_branch_done(abandoned);
-    }
+            auto* s = scope_;
+            auto* mr = mr_;
+            std::pmr::polymorphic_allocator<>(mr).delete_object(this);
+            s->on_branch_done(abandoned);
+        }
     };
 
     void on_exception(std::exception_ptr e) noexcept
@@ -1287,9 +1302,9 @@ public:
         if (!mr)
             mr = std::pmr::new_delete_resource();
         auto* b = std::pmr::polymorphic_allocator<>(mr)
-            .new_object<branch<Task>>(this, mr, std::move(t));
+            .new_object<branch<Ex, Task>>(this, mr, std::move(ex), std::move(t));
         count_.fetch_add(1, std::memory_order_relaxed);
-        b->start(ex);
+        b->start();
         spawned_.store(true, std::memory_order_release);
     }
 

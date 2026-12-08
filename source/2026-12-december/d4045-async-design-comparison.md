@@ -299,9 +299,9 @@ While no deployed networking stack validates `std::execution::task<T, Environmen
 |---|---|---|---|
 | 4-deep chain, 2M runs, MSVC | Recycling pool, `mimalloc`, `std::allocator` | 1,265.2 ms vs. 1,622.2 ms vs. 3,926.9 ms, 3.10x faster | [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Sec. 3.5 |
 | 4-deep chain, 2M runs, Apple Clang | Recycling pool, `std::allocator` | 2,297.08 ms vs. 3,565.49 ms, 1.55x faster | [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Sec. 3.5 |
-| 6,400 loopback reads, Clang / GCC / MSVC | Warmed `capy::task` across `.cpp` boundary | 8B handle, 0 allocs, 1,825.6 / 1,912.3 / 1,847.8 ns | [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) Sec. 4 |
-| 6,400 loopback reads, Clang / GCC / MSVC | Inline `stdexec` `repeat_until` pipeline | 888B / 1000B / 888B state, 1,914.5 / 2,009.6 / 1,965.0 ns | [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) Sec. 4 |
-| Cross-`.cpp` `read_some`, 3 compilers | Type-erased `exec::any_sender` | 184B / 192B / 184B state, 2 global `new` calls | [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) Sec. 4 |
+| 6,400 loopback reads, Clang / GCC / MSVC | Warmed `capy::task` across `.cpp` boundary | 8B handle, 0 allocs, 1,911.8 / 2,029.8 / 1,970.6 ns | [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) Sec. 4 |
+| 6,400 loopback reads, Clang / GCC / MSVC | Inline `stdexec` `repeat_until` pipeline | 904B / 1,016B / 904B state, 1,910.8 / 2,100.7 / 2,146.2 ns | [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) Sec. 4 |
+| Cross-`.cpp` `read_some`, 3 compilers | Type-erased `exec::any_sender` | 192B / 200B / 192B state, 2 global `new` calls | [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) Sec. 4 |
 | Nested socket reads in `stdexec` | `defer_awaitable`, 8 KB stack PMR buffer | 0 global `new` calls, 0 leaks on teardown | [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) Sec. 4 |
 | Precompiled C++17 BDE integration | `capy::task<T>` linked to `bsl::function` and `bdlma` | `sizeof(void*)` task, 0 overflow allocs, clean unwind | [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf) Sec. 4 |
 

@@ -74,7 +74,7 @@ Methodology: primary registry APIs, official release notes, peer-reviewed empiri
 
 The author used AI-assisted tooling to gather, verify, and structure the empirical tables and prose in this report.
 
-This paper asks for nothing
+This paper asks for nothing.
 
 ## Evidence and references
 
@@ -82,7 +82,7 @@ All tables use figures collected and verified on November 29, 2026. A dash (`-`)
 
 ### Developer surveys
 
-In the 2026 ISO C++ Developer Survey, 56.5% of respondents reported compiling third-party source in their own build and 33.3% reported using Git submodules. In the 2024 survey, 81.9% called managing dependencies a major (45.43%) or minor (36.44%) pain point, and 65.9% reported no plans to adopt C++20 coroutines within twelve months. [2026 ISO C++ Developer Survey](https://isocpp.org/files/papers/CppDevSurvey-2026-summary.pdf)<sup>[3]</sup> · [2024 ISO C++ Developer Survey](https://isocpp.org/files/papers/CppDevSurvey-2024-summary.pdf)<sup>[2]</sup>
+In the 2026 ISO C++ Developer Survey, 56.5% of respondents reported compiling third-party source in their own build and 33.3% reported using Git submodules. In the 2024 survey, 81.9% called managing dependencies a major (45.43%) or minor (36.44%) pain point, and 65.9% reported no plans to adopt C++20 coroutines within twelve months. [2026 ISO C++ Developer Survey](https://isocpp.org/files/papers/CppDevSurvey-2026-summary.pdf)<sup>[3]</sup> ; [2024 ISO C++ Developer Survey](https://isocpp.org/files/papers/CppDevSurvey-2024-summary.pdf)<sup>[2]</sup>
 
 ### Table 1. What each registry counts
 
@@ -123,7 +123,7 @@ Additional context languages use different units: `NuGet` reached 589,266 unique
 | 2024 | 37,339 | +10.9% | Post-`tokio` 1.0 |
 | 2025 | 54,515 | +46.0% | 2021-2025 avg: 34,424/yr (6.99x pre-2019 average) |
 
-Annual additions rose from an average of 4,928 in 2015-2018 to 34,424 in 2021-2025 (6.99x), though the counts include crates unrelated to networking. By November 29, 2026, `crates.io` reached 391,365 crates and 589.03 billion downloads, anchored by `serde` (1.81B downloads, 145,933 reverse dependencies), `tokio` (1.26B, 85,556), and `http` (1.33B, 9,576). [Annual counts CSV](https://raw.githubusercontent.com/shinaoka/rust_crate_count/main/output/crates_io_yearly_crate_counts.csv) · [Rust 1.39.0](https://blog.rust-lang.org/2019/11/07/Rust-1.39.0/) · [Tokio 1.0](https://tokio.rs/blog/2020-12-tokio-1-0) · [crates.io summary](https://crates.io/api/v1/summary) · [Zheng et al. (2023)](https://dl.acm.org/doi/full/10.1145/3624738)
+Annual additions rose from an average of 4,928 in 2015-2018 to 34,424 in 2021-2025 (6.99x), though the counts include crates unrelated to networking. By November 29, 2026, `crates.io` reached 391,365 crates and 589.03 billion downloads, anchored by `serde` (1.81B downloads, 145,933 reverse dependencies), `tokio` (1.26B, 85,556), and `http` (1.33B, 9,576). [Annual counts CSV](https://raw.githubusercontent.com/shinaoka/rust_crate_count/main/output/crates_io_yearly_crate_counts.csv) ; [Rust 1.39.0](https://blog.rust-lang.org/2019/11/07/Rust-1.39.0/) ; [Tokio 1.0](https://tokio.rs/blog/2020-12-tokio-1-0) ; [crates.io summary](https://crates.io/api/v1/summary) ; [Zheng et al. (2023)](https://dl.acm.org/doi/full/10.1145/3624738)
 
 ### Table 3. TypeScript, JavaScript, and Java
 
@@ -133,7 +133,7 @@ Annual additions rose from an average of 4,928 in 2015-2018 to 34,424 in 2021-20
 | JavaScript gained Promises (Jun 2015) and `async`/`await` (Jun 2017). | 115,194 `npm` packages in Dec 2014 and 379,000+ in Dec 2016 | 3.53M active packages in Jul 2025; 5.59M cumulative components in 2026 |
 | Java gained `CompletableFuture` (2014), `HttpClient` (2018), and Virtual Threads (2023). | Over 11M `GAV` releases on Maven Central across 2011-2023 | 557,000 distinct `GA` artifacts in 2023 and 808,600 in 2025 |
 
-TypeScript's share of Stack Overflow survey respondents rose from 0.47% in 2016 to 9.5% in 2017, 17.4% in 2018, and 43.6% in 2025. In the November 2026 snapshot, Model Context Protocol listed 10 first-party SDKs, OpenAI listed 6, and Anthropic listed 7, with no C++ entry on any of the three rosters. [npm 2014](https://blog.npmjs.org/post/106746762635/npms-year-in-numbers-2014.html) · [npm 2016](https://blog.npmjs.org/post/154387331670/the-right-tool-for-the-job-why-not-to-use-version.html) · [npm active (2025)](https://blog.kevinroleke.com/npm) · [Maven Central study](https://resolver.tudelft.nl/uuid:038ba3fe-f235-467e-9d14-251e7c57d068) · [Sonatype 2026](https://www.sonatype.com/state-of-the-software-supply-chain/2026/software-infrastructure-growth) · [MCP SDKs](https://modelcontextprotocol.io/docs/sdk) · [OpenAI libraries](https://platform.openai.com/docs/libraries) · [Anthropic SDKs](https://docs.anthropic.com/en/api/client-sdks)
+TypeScript's share of Stack Overflow survey respondents rose from 0.47% in 2016 to 9.5% in 2017, 17.4% in 2018, and 43.6% in 2025. In the November 2026 snapshot, Model Context Protocol listed 10 first-party SDKs, OpenAI listed 6, and Anthropic listed 7, with no C++ entry on any of the three rosters. [npm 2014](https://blog.npmjs.org/post/106746762635/npms-year-in-numbers-2014.html) ; [npm 2016](https://blog.npmjs.org/post/154387331670/the-right-tool-for-the-job-why-not-to-use-version.html) ; [npm active (2025)](https://blog.kevinroleke.com/npm) ; [Maven Central study](https://resolver.tudelft.nl/uuid:038ba3fe-f235-467e-9d14-251e7c57d068) ; [Sonatype 2026](https://www.sonatype.com/state-of-the-software-supply-chain/2026/software-infrastructure-growth) ; [MCP SDKs](https://modelcontextprotocol.io/docs/sdk) ; [OpenAI libraries](https://platform.openai.com/docs/libraries) ; [Anthropic SDKs](https://docs.anthropic.com/en/api/client-sdks)
 
 ### Table 4. Async features in five other languages
 
@@ -145,7 +145,7 @@ TypeScript's share of Stack Overflow survey respondents rose from 0.47% in 2016 
 | Swift gained `async`/`await` in Sep 2021. | ~2,500 packages in Jun 2020 and 4,600+ in Jun 2022 (~1,050/yr). | 9,000+ in Jun 2025 (~1,467/yr) and 11,000+ in Jun 2026 (with CocoaPods migrations). |
 | Python gained `asyncio` (Mar 2014) and `async`/`await` (Sep 2015). | `PyPI` added 4,840 packages (2011), 7,235 (2012, +49.5%), 10,438 (2013, +44.3%). | `PyPI` added 13,352 (2014, +27.9%), 17,355 (2015, +30.0%), 21,849 (2016, +25.9%). |
 
-Python's annual additions cooled in percentage terms as Python 3.4 and 3.5 shipped, before ML demand drove surges in 2017 (29,905), 2020 (76,802), and 2025 (142,498). The second PHP interval and the first Swift interval each span dates before and after the feature shipped. [PyPI study](https://www.arxiv.org/pdf/1907.11073v1) · [Exmergo PyPI (2026)](https://www.exmergo.com/open-research/open-research-pypi) · [RubyGems stats](https://rubygems.org/stats) · [Packagist stats](https://packagist.org/statistics) · [Flutter 1.12](https://flutter.dev/blog/announcing-flutter-1-12-what-a-year) · [Swift Package Index](https://swiftpackageindex.com/blog/five-years-of-the-swift-package-index)
+Python's annual additions cooled in percentage terms as Python 3.4 and 3.5 shipped, before ML demand drove surges in 2017 (29,905), 2020 (76,802), and 2025 (142,498). The second PHP interval and the first Swift interval each span dates before and after the feature shipped. [PyPI study](https://www.arxiv.org/pdf/1907.11073v1) ; [Exmergo PyPI (2026)](https://www.exmergo.com/open-research/open-research-pypi) ; [RubyGems stats](https://rubygems.org/stats) ; [Packagist stats](https://packagist.org/statistics) ; [Flutter 1.12](https://flutter.dev/blog/announcing-flutter-1-12-what-a-year) ; [Swift Package Index](https://swiftpackageindex.com/blog/five-years-of-the-swift-package-index)
 
 ### Table 5. Go modules and Zig packages
 
@@ -159,7 +159,7 @@ Python's annual additions cooled in percentage terms as Python 3.4 and 3.5 shipp
 | 2024 | 867,456 | 21,965 | `Ziglist` found 2,772 repositories with a manifest in Aug. |
 | 2025 | 450,788 | 17,906 | In May, `Zigistry` listed 3,422 packages and programs combined, including 840 libraries. |
 
-The Go subset counts new module paths imported by at least one other module by the time of the study (the 2024 raw spike is 97.5% unimported). The two Zig scans count different things, so the 3,422 combined total cannot be read as a library count or equated to curated `vcpkg`/`Conan Center` ports. [The Shape of Go](https://luislsousa.com/blog/the-shape-of-go/) · [Zig 0.11.0](https://ziglang.org/download/0.11.0/release-notes.html) · [Ziglist](https://pixqc.com/ziglist) · [Zigistry dataset](https://huggingface.co/datasets/Zigistry/Zigistry-complete-dataset)
+The Go subset counts new module paths imported by at least one other module by the time of the study (the 2024 raw spike is 97.5% unimported). The two Zig scans count different things, so the 3,422 combined total cannot be read as a library count or equated to curated `vcpkg`/`Conan Center` ports. [The Shape of Go](https://luislsousa.com/blog/the-shape-of-go/) ; [Zig 0.11.0](https://ziglang.org/download/0.11.0/release-notes.html) ; [Ziglist](https://pixqc.com/ziglist) ; [Zigistry dataset](https://huggingface.co/datasets/Zigistry/Zigistry-complete-dataset)
 
 ### Table 6. C++ package catalogues
 
@@ -173,7 +173,7 @@ The Go subset counts new module paths imported by at least one other module by t
 | Dec 2025 | 2,737 | +221 in 12 months | - | - |
 | Oct / Nov 2026 | 2,877 (Oct) | +140 in 10 months | 1,983 (Nov) | +218 in ~25 months (~105/yr) |
 
-For comparison, C++ accounted for 24.3% of Stack Overflow survey respondents in 2026 (up from 23.0% in 2024 and 23.5% in 2025) and 1,701,552 repositories in GitHub Octoverse 2025. [vcpkg 2022](https://devblogs.microsoft.com/cppblog/vcpkg-september-2022-release-is-now-available-celebrating-6-years-with-over-2000-libraries/) · [vcpkg 2026.10](https://github.com/microsoft/vcpkg/releases/tag/2026.10.16) · [Conan 2021](https://blog.conan.io/2022/01/04/conan-stats-2021.html) · [Conan live](https://conan.io/center/recipes) · [Stack Overflow 2026](https://survey.stackoverflow.co/2026/technology/data/languages-timeseries) · [GitHub Octoverse 2025](https://github.blog/news-insights/octoverse/octoverse-a-new-developer-joins-github-every-second-as-ai-leads-typescript-to-1/)
+For comparison, C++ accounted for 24.3% of Stack Overflow survey respondents in 2026 (up from 23.0% in 2024 and 23.5% in 2025) and 1,701,552 repositories in GitHub Octoverse 2025. [vcpkg 2022](https://devblogs.microsoft.com/cppblog/vcpkg-september-2022-release-is-now-available-celebrating-6-years-with-over-2000-libraries/) ; [vcpkg 2026.10](https://github.com/microsoft/vcpkg/releases/tag/2026.10.16) ; [Conan 2021](https://blog.conan.io/2022/01/04/conan-stats-2021.html) ; [Conan live](https://conan.io/center/recipes) ; [Stack Overflow 2026](https://survey.stackoverflow.co/2026/technology/data/languages-timeseries) ; [GitHub Octoverse 2025](https://github.blog/news-insights/octoverse/octoverse-a-new-developer-joins-github-every-second-as-ai-leads-typescript-to-1/)
 
 ### Networking and execution
 

@@ -16,7 +16,7 @@ C++20 coroutines are an untapped resource in the standard. Their language mechan
 
 If we lean into coroutines with an open mind, we get everything. We get clean, natural code for users (`co_await f()`), high performance with zero steady-state allocations and RAII teardown, clean integration with `std::execution` ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html)) senders, and seamless compatibility with existing callback-driven codebases.
 
-The _ContextAwaitable_ protocol delivers three things at every suspension point: an executor, a stop token, and a frame allocator. A coroutine-free `work_item` and `work_queue` layer lets coroutine chains (`coro_chain`), native I/O operations, senders, and callbacks share one executor interface and clean up safely on shutdown. Everything in this paper comes from a complete implementation in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio), illustrated by the self-contained [Compiler Explorer](https://godbolt.org/z/EdndEzM5c) example. This paper asks LEWG to advance this model.
+The _ContextAwaitable_ protocol delivers three things at every suspension point: an executor, a stop token, and a frame allocator. A coroutine-free `work_item` and `work_queue` layer lets coroutine chains (`coro_chain`), native I/O operations, senders, and callbacks share one executor interface and clean up safely on shutdown. Everything in this paper comes from a complete implementation in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio), illustrated by the self-contained [Compiler Explorer](https://godbolt.org/z/EdndEzM5c) example.
 
 ---
 
@@ -27,7 +27,7 @@ The _ContextAwaitable_ protocol delivers three things at every suspension point:
 * Renamed protocol symbols to match Capy: _IoAwaitable_ to _ContextAwaitable_, _IoRunnable_ to _ContextRunnable_, `io_env` to `await_context`, `io_awaitable_promise_base` to `context_awaitable_promise_base`, `get_cached_frame_allocator` / `set_cached_frame_allocator` to `get_current_frame_allocator` / `set_current_frame_allocator`, and `get_io_executor` to `get_context_executor`.
 * Replaced `continuation` with the unified `work` and `chain` hierarchy (`work_node`, `work_item`, `work_queue`, `coro_chain`, `chain_state`, `root_promise_base`, and `root_work_base`), keeping `work_node` as a standalone C++17 struct decoupled from `frame_cb`.
 * Updated _Executor_ to `dispatch(coro_chain&&)` and `post(work_item&&)` so coroutines, native I/O operations, senders, and callbacks share one queue and RAII teardown model.
-* Added Section 7 "One Operation Type Satisfies Both Protocols - Senders and Callbacks": the _AwaitableSender_ concept and `awaitable_sender_base` mixin prototyped in Capy, plus non-coroutine callback compatibility for Boost.Asio and BDE, citing [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf) for opaque `frame_cb` and `frame_cb_target` standardization.
+* Added Section 7 "One Operation Type Satisfies Both Protocols - Senders and Callbacks": the _AwaitableSender_ concept and `awaitable_sender_base` mixin prototyped in Capy, plus non-coroutine callback compatibility for Boost.Asio and BDE, citing [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf) for the opaque `frame_cb` and `frame_cb_target` design.
 * Rewrote Abstract and Conclusion, updated Sections 2-6 with specific cross-references, moved Disclosure to the end, removed Suggested Straw Poll and References, switched to inline hyperlinks with minimal parentheticals, and compressed the text for ESL readers.
 
 ### R3: May 2026 (pre-Brno mailing)
@@ -51,15 +51,15 @@ The _ContextAwaitable_ protocol delivers three things at every suspension point:
 
 ## 1. Introduction
 
-The model is implemented in [Capy](https://github.com/cppalliance/capy) (protocol) and [Corosio](https://github.com/cppalliance/corosio) (networking). It complements `std::execution` ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html)): each serves the domain where its design pays off, and a coroutine-free `work` layer lets coroutines, senders, and callback-driven frameworks (such as Boost.Asio and BDE) share one execution surface.
+The model is implemented in [Capy](https://github.com/cppalliance/capy) (protocol) and [Corosio](https://github.com/cppalliance/corosio) (networking). It complements `std::execution` ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html)): Each serves the domain where its design pays off, and a coroutine-free `work` layer lets coroutines, senders, and callback-driven frameworks (such as Boost.Asio and BDE) share one execution surface.
 
 ---
 
 ## 2. What We Get
 
-If this proposal ships, the standard provides:
+The model provides:
 
-| What `std` provides | What users can write |
+| Facility | What users can write |
 |---|---|
 | _ContextAwaitable_ | Interoperable tasks and awaitables |
 | _ContextRunnable_ | Interoperable launch functions |
@@ -400,7 +400,7 @@ concept ContextRunnable =
 
 ## 5. _ContextAwaitable_ Is Structured Concurrency
 
-C++20 coroutines split ownership and resumption into opposite directions. In a suspended chain `root -> a -> b -> c`, frame ownership points downward (`root` owns `a`, `a` owns `b`, `b` owns `c`), while the reactor or executor queue holds leaf `c` at the bottom. Calling `c.destroy()` directly on that leaf is a trap: it frees `c` alone, leaks `b` and `a`, skips their local RAII destructors, and causes a double-free if `root` later destroys. Unwinding must start from `root` so destructors run innermost-first (`c`, then `b`, then `a`).
+C++20 coroutines split ownership and resumption into opposite directions. In a suspended chain `root -> a -> b -> c`, frame ownership points downward (`root` owns `a`, `a` owns `b`, `b` owns `c`), while the reactor or executor queue holds leaf `c` at the bottom. Calling `c.destroy()` directly on that leaf is a trap: It frees `c` alone, leaks `b` and `a`, skips their local RAII destructors, and causes a double-free if `root` later destroys. Unwinding must start from `root` so destructors run innermost-first (`c`, then `b`, then `a`).
 
 The _ContextAwaitable_ protocol and its `work` / `chain` layer prevent this trap with a strict single-owner invariant:
 
@@ -482,7 +482,7 @@ For consuming senders from coroutines, see [P4092R1](https://www.open-std.org/jt
 
 ### 7.2 Zero-Frame Bridges with `root_work_base` and `work_node`
 
-Previously, bridging an awaitable to a sender cost one trampoline coroutine frame. In Capy, [`root_work_base`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L246) removes that frame by deriving privately from [`frame_cb`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L83), whose opaque standardization is proposed separately in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf).
+Previously, bridging an awaitable to a sender cost one trampoline coroutine frame. In Capy, [`root_work_base`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L246) removes that frame by deriving privately from [`frame_cb`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L83), whose opaque design is explored separately in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf).
 
 `root_work_base` binds completion and destroy callbacks at compile time through [`frame_cb_target`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L64), embeds `chain_state` and `await_context`, and obtains a synthetic `std::coroutine_handle<>` from `this->handle()` inside [`bind_chain`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L289). The awaited _ContextAwaitable_ sees a normal handle and `await_context`, calling `on_resume()` on completion or `on_abandon()` on shutdown, which maps to `set_stopped()` for senders. When `await_suspend` returns a non-noop handle, the bridge invokes [`safe_resume`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/coro_chain.hpp#L58) so the child's frame allocator does not leak into caller thread-local storage. Receivers that supply `get_context_executor` cross with zero heap allocations.
 
@@ -497,7 +497,7 @@ The separate coroutine-free `work` layer serves callback-driven codebases such a
 
 The _ContextAwaitable_ protocol and the `work_item` / `coro_chain` execution layer give C++ a minimal, shared coroutine execution model. At every suspension point, `await_context` delivers executor affinity, cancellation via `std::stop_token`, and frame allocator propagation. Two-argument `await_suspend` catches protocol mismatches at compile time, and `coro_chain` / `work_item` RAII guarantees safe root-downward teardown.
 
-If adopted, C++ gains an interoperable foundation for coroutine-native I/O, TAPS-shaped networking ([P3482R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3482r1.html)), `std::execution` sender pipelines ([P4092R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4092r1.pdf), [P4093R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4093r1.pdf)), and existing callback-driven systems. Without a shared protocol, each framework stays isolated behind incompatible task and executor types.
+With this shared foundation, C++ gains an interoperable layer for coroutine-native I/O, TAPS-shaped networking ([P3482R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3482r1.html)), `std::execution` sender pipelines ([P4092R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4092r1.pdf), [P4093R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4093r1.pdf)), and existing callback-driven systems. Without a shared protocol, each framework stays isolated behind incompatible task and executor types.
 
 ---
 
@@ -506,6 +506,8 @@ If adopted, C++ gains an interoperable foundation for coroutine-native I/O, TAPS
 The author provides information and serves at the pleasure of the committee.
 
 Falco and Gerbino developed and maintain [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio) and believe coroutine-native I/O is a practical foundation for networking in C++. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
+
+This paper asks for nothing.
 
 ---
 
