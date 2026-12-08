@@ -88,25 +88,90 @@ protected:
 };
 
 // ============================================================
-// Coroutine-free work hierarchy: frame_cb, work_node, work_item, work_queue
+// Coroutine-free work hierarchy: work_node, work_item, work_queue
 // ============================================================
 
-struct frame_cb
+struct work_node
 {
-    void (*resume)(frame_cb*) = nullptr;
-    void (*destroy)(frame_cb*) = nullptr;
-};
-
-struct work_node : frame_cb
-{
+    void (*resume)(work_node*) = nullptr;
+    void (*destroy)(work_node*) = nullptr;
     work_node* next = nullptr;
 };
 
-inline std::coroutine_handle<>
-to_coroutine_handle(frame_cb& cb) noexcept
+static_assert(std::is_standard_layout_v<work_node>);
+static_assert(sizeof(work_node) == 3 * sizeof(void*));
+
+// ============================================================
+// Opaque callback continuation: frame_cb_target, frame_cb (P4126R2)
+// ============================================================
+
+class frame_cb;
+
+namespace detail {
+
+template<void (*Fn)(frame_cb*)>
+inline constexpr bool is_nonnull_frame_cb_v = true;
+
+template<>
+inline constexpr bool is_nonnull_frame_cb_v<nullptr> = false;
+
+} // namespace detail
+
+template<void (*Resume)(frame_cb*), void (*Destroy)(frame_cb*)>
+struct frame_cb_target {};
+
+class frame_cb
 {
-    return std::coroutine_handle<>::from_address(&cb);
-}
+#if defined(__clang__) && (defined(__i386__) || defined(_M_IX86))
+    using coro_fn_t = void (__attribute__((fastcall)) *)(frame_cb*);
+
+    template<void (*Fn)(frame_cb*)>
+    static void __attribute__((fastcall)) abi_thunk(frame_cb* p)
+    {
+        Fn(p);
+    }
+#else
+    using coro_fn_t = void (*)(frame_cb*);
+#endif
+
+    [[maybe_unused]] coro_fn_t resume_;
+    [[maybe_unused]] coro_fn_t destroy_;
+
+public:
+    template<void (*Resume)(frame_cb*), void (*Destroy)(frame_cb*)>
+    explicit constexpr frame_cb(
+        [[maybe_unused]] frame_cb_target<Resume, Destroy> target) noexcept
+#if defined(__clang__) && (defined(__i386__) || defined(_M_IX86))
+        : resume_(&abi_thunk<Resume>)
+        , destroy_(&abi_thunk<Destroy>)
+#else
+        : resume_(Resume)
+        , destroy_(Destroy)
+#endif
+    {
+        static_assert(
+            detail::is_nonnull_frame_cb_v<Resume> &&
+                detail::is_nonnull_frame_cb_v<Destroy>,
+            "frame_cb callbacks must be non-null");
+    }
+
+    frame_cb(frame_cb const&) = delete;
+    frame_cb& operator=(frame_cb const&) = delete;
+
+    [[nodiscard]] std::coroutine_handle<> handle() noexcept
+    {
+        void* p = this;
+#if defined(__clang__)
+        __asm__("" : "+r"(p));
+#endif
+        return std::coroutine_handle<>::from_address(p);
+    }
+};
+
+static_assert(sizeof(frame_cb) == 2 * sizeof(void*));
+static_assert(!std::is_base_of_v<frame_cb, work_node>);
+static_assert(!std::is_copy_constructible_v<frame_cb>);
+static_assert(!std::is_move_constructible_v<frame_cb>);
 
 class [[nodiscard]] work_item
 {
@@ -424,19 +489,19 @@ class chain_state : public work_node
     std::pmr::memory_resource* alloc_ = nullptr;
     std::atomic<bool> unwinding_{false};
 
-    static void do_resume(frame_cb* p)
+    static void do_resume(work_node* p)
     {
         static_cast<chain_state*>(p)->resume();
     }
 
-    static void do_destroy(frame_cb* p) noexcept
+    static void do_destroy(work_node* p) noexcept
     {
         static_cast<chain_state*>(p)->abandon();
     }
 
 public:
     chain_state() noexcept
-        : work_node{{&do_resume, &do_destroy}, nullptr}
+        : work_node{&do_resume, &do_destroy, nullptr}
     {
     }
 
@@ -467,15 +532,20 @@ public:
 
     void resume()
     {
-        auto* saved = get_current_frame_allocator();
-        struct guard
-        {
-            std::pmr::memory_resource* saved;
-            ~guard() { set_current_frame_allocator(saved); }
-        } g{saved};
+        auto*& slot = detail::tls_frame_allocator();
+        auto* const saved = slot;
         if (saved != alloc_)
-            set_current_frame_allocator(alloc_);
-        leaf_.resume();
+            slot = alloc_;
+        try
+        {
+            leaf_.resume();
+        }
+        catch (...)
+        {
+            slot = saved;
+            throw;
+        }
+        slot = saved;
     }
 
     void post(coro_chain&& c)
@@ -765,7 +835,7 @@ protected:
 
 public:
     root_work_base() noexcept
-        : frame_cb{&do_resume, &do_destroy}
+        : frame_cb(frame_cb_target<&do_resume, &do_destroy>{})
     {
     }
 
@@ -778,7 +848,7 @@ public:
         std::pmr::memory_resource* alloc = nullptr) noexcept
     {
         env_ = await_context{ex, std::move(st), alloc, &chain_};
-        auto h = to_coroutine_handle(*this);
+        auto h = this->handle();
         chain_.bind(h, env_.executor, alloc);
         return h;
     }
@@ -1068,15 +1138,15 @@ task<> void_task()
 struct callback_node : work_node
 {
     int id;
-    static void do_resume(frame_cb* p)
+    static void do_resume(work_node* p)
     {
         std::printf("callback_node(%d): resumed from work_queue\n",
             static_cast<callback_node*>(p)->id);
     }
-    static void do_destroy(frame_cb*) noexcept {}
+    static void do_destroy(work_node*) noexcept {}
 
     explicit callback_node(int i) noexcept
-        : work_node{{&do_resume, &do_destroy}, nullptr}
+        : work_node{&do_resume, &do_destroy, nullptr}
         , id(i)
     {
     }
@@ -1105,7 +1175,7 @@ struct callback_bridge : root_work_base<callback_bridge<Aw, Callback>>
         }
         auto next = aw_.await_suspend(h, &this->env_);
         if (next != std::noop_coroutine())
-            next.resume();
+            safe_resume(next);
     }
 
     void on_resume()

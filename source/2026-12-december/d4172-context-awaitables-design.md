@@ -1,7 +1,7 @@
 ---
 title: "ContextAwaitable for Coroutine-Native Byte-Oriented I/O"
 document: P4172R2
-date: 2026-12-06
+date: 2026-12-07
 intent: info
 audience: LEWG
 reply-to:
@@ -25,7 +25,7 @@ Read P4003R4 first for the specification; read this paper when you need the desi
 ### R2: December 2026
 
 * Aligned protocol names with Capy: `_IoAwaitable_` to `_ContextAwaitable_`, `_IoRunnable_` to `_ContextRunnable_`, `io_env` to `await_context`, `io_awaitable_promise_base` to `context_awaitable_promise_base`, and `get_cached_frame_allocator` / `set_cached_frame_allocator` to `get_current_frame_allocator` / `set_current_frame_allocator`.
-* Replaced `continuation` in Section 5.3 with the unified `work` and `chain` layer (`work_node`, `work_item`, `work_queue`, `coro_chain`, `chain_state`, `root_promise_base`, `root_work_base`), and updated `Executor` to `dispatch(coro_chain&&)` and `post(work_item&&)`.
+* Replaced `continuation` in Section 5.3 with the unified `work` and `chain` layer (`work_node`, `work_item`, `work_queue`, `coro_chain`, `chain_state`, `root_promise_base`, `root_work_base`), decoupled standalone C++17 `work_node` from opaque `frame_cb` ([P4126R2](https://isocpp.org/files/papers/P4126R2.pdf)), documented `safe_resume` in non-coroutine `root_work_base` bridges, and updated _Executor_ to `dispatch(coro_chain&&)` and `post(work_item&&)`.
 * Moved Disclosure to the end, removed References, replaced footnote citations with inline links, and compressed prose for ESL readers.
 
 ### R1: May 2026 (pre-Brno mailing)
@@ -193,10 +193,11 @@ void post(work_item&& w) const;
 
 In C++20 coroutines, frame ownership points downward (`root -> a -> b -> c`), while executor queues hold leaf `c` at the bottom. Calling `c.destroy()` directly leaks `b` and `a` and skips their destructors. At the same time, reactor queues must mix coroutine chains with native I/O ops, sender opstates, and callbacks in one FIFO queue without heap allocation or pointer-tagging hacks.
 
-Capy solves both with two layers:
+Capy solves both by separating coroutine-free queuing, opaque continuation handles, and coroutine chains across three layers:
 
-- **Coroutine-free `work` layer (`frame_cb`, `work_node`, `work_item`, `work_queue`):** `frame_cb` holds `{resume, destroy}`. `work_node` adds `work_node* next`. `work_item` is an 8-byte move-only RAII handle owning `work_node*`. `work_queue` is a 16-byte RAII FIFO queue. This layer has no `<coroutine>` dependency.
-- **Coroutine `chain` specialization (`chain_state`, `coro_chain`):** `chain_state` derives from `work_node` and lives in the segment root (`root_promise_base` or `root_work_base`), tracking both `leaf_` and `root_`. `coro_chain` derives publicly from `work_item`, so `coro_chain&&` binds directly to `Executor::post(work_item&&)` and `work_queue::push(work_item&&)`.
+- **Coroutine-free `work` layer ([`work_node`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/work.hpp#L50), [`work_item`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/work.hpp#L77), [`work_queue`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/work.hpp#L215)):** `work_node` is a standalone three-pointer standard-layout struct (`{resume, destroy, next}`) whose hooks take `work_node*` using the ordinary C++ calling convention. `work_item` is an 8-byte move-only RAII handle owning `work_node*`, and `work_queue` is a 16-byte RAII FIFO queue. This layer has no `<coroutine>` dependency, so precompiled C++17 codebases such as Bloomberg BDE stay independent of coroutine continuation types, as demonstrated in [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf).
+- **Opaque continuation base ([`frame_cb`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L83), [`frame_cb_target`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L64)):** Modeled on [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), `frame_cb` is an immovable 16-byte base class on 64-bit platforms that binds `Resume` and `Destroy` callbacks at compile time through `frame_cb_target` and returns a synthetic handle from `handle() noexcept`. It hides internal frame layout and target calling-convention shims and serves only non-coroutine roots such as `run_async_op` and `root_work_base`.
+- **Coroutine `chain` specialization ([`chain_state`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/coro_chain.hpp#L217), [`coro_chain`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/coro_chain.hpp#L92), [`root_promise_base`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L120), [`root_work_base`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L246)):** `chain_state` derives from `work_node` and lives in the segment root, tracking both `leaf_` and `root_`. `coro_chain` derives publicly from `work_item`, so `coro_chain&&` binds directly to `Executor::post(work_item&&)` and `work_queue::push(work_item&&)`. Non-coroutine roots derive privately from `frame_cb` through `root_work_base`.
 
 When a `coro_chain` is destroyed without resuming, `~work_item()` triggers `chain_state::abandon()` to unwind from `root_` so destructors run innermost-first (`c`, then `b`, then `a`): while `!ex_.context().is_shutdown()`, it posts the root unwind to `ex_`; once `is_shutdown()` is `true`, it destroys `root_` in place.
 
@@ -222,7 +223,7 @@ Launch functions cannot `co_await`, so they need `handle()`, `exception()`, `rel
 
 ### 6.3 `memory_resource`
 
-Coroutine frames have repeating sizes and nested lifetimes. In Capy's allocation benchmark (`bench/allocation.cpp`: two million iterations of a 4-deep coroutine chain, 66 frames per iteration), a recycling `std::pmr::memory_resource` yields a 3.1x speedup over `std::allocator` and 1.28x over `mimalloc`:
+Coroutine frames have repeating sizes and nested lifetimes. In Capy's allocation benchmark ([`bench/allocation.cpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/bench/allocation.cpp): two million iterations of a 4-deep coroutine chain, 66 frames per iteration), a recycling `std::pmr::memory_resource` yields a 3.1x speedup over `std::allocator` and 1.28x over `mimalloc`:
 
 | Platform | Frame Allocator | Time (ms) | Speedup |
 |---|---|---:|---:|
@@ -405,7 +406,7 @@ public:
 
 This design relies directly on the `work` and `chain` primitives:
 
-- **Zero trampoline coroutine frames:** `branch` derives from `root_work_base<branch<Task>>`. Its `frame_cb` handle (`root_h`) serves directly as the task's continuation, and `branch` allocates from the thread-local `frame_allocator`.
+- **Zero trampoline coroutine frames:** `branch` derives from `root_work_base<branch<Task>>`. Calling `bind_chain` obtains `root_h` from `frame_cb::handle()` and passes it directly as the task's continuation, while `branch` allocates from the thread-local `frame_allocator`.
 - **Automatic stop propagation:** Every branch receives `stop_.get_token()` in `await_context`. The first unhandled exception stores `ep_` and calls `stop_.request_stop()` to cancel sibling branches.
 - **Abandonment safety:** If an executor shuts down while a branch is suspended, `~work_item()` calls `branch::on_abandon()`, which resets `task_` (unwinding `c -> b -> a` innermost-first while `chain_` and `env_` are live) and sets `lost_ = true`. When the last branch finishes, `j.reset()` unwinds the coroutine awaiting `scope.join()` from its root.
 - **Race-free accounting:** `count_` starts at `1` for `join()`, `spawned_` records committed work, and `join()` parks `joiner_` before its `acq_rel` decrement. Unused scopes destroy cleanly, throwing `ex.post` cleans up `branch` and rolls back `count_`, and destroying a scope after `spawn()` without awaiting `join()` calls `std::terminate()` even if all branches have already finished.
@@ -433,7 +434,7 @@ void set_current_frame_allocator(std::pmr::memory_resource* mr) noexcept;
 
 When a parent coroutine resumes and calls `child()`, `await_resume` has just written the parent's `frame_allocator` to the out-of-band slot, and `child`'s `operator new` reads it before `parent` suspends again.
 
-If intervening code resumes a coroutine from another chain, that other chain could overwrite the slot. `coro_chain::resume()` (and `safe_resume`) prevents this by saving and restoring the slot around `.resume()`:
+If intervening code resumes a coroutine from another chain, that other chain could overwrite the slot. `coro_chain::resume()`, [`chain_state::resume()`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/coro_chain.hpp#L371), and [`safe_resume`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/coro_chain.hpp#L58) prevent this by saving and restoring the slot around `.resume()`, with `chain_state::resume()` guarding `leaf_.resume()` across exceptions as well. Non-coroutine `root_work_base` bridges also call `safe_resume` whenever `await_suspend` returns a non-noop handle so launched tasks never overwrite caller thread-local storage.
 
 ```cpp
 inline void safe_resume(std::coroutine_handle<> h) noexcept
@@ -477,9 +478,9 @@ No executor, allocator, or stop-token parameters clutter business logic, and `ex
 
 [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) excels at DAG-shaped parallel and GPU compute graphs. Byte-oriented I/O is mostly sequential chains. The two models complement each other and connect cleanly in both directions:
 
-- **Consuming senders from coroutines:** [P4092R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4092r0.pdf) specifies `await_sender` to `co_await` a sender and return to the I/O executor.
-- **Consuming awaitables from senders:** [P4093R2](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4093r2.pdf) specifies `as_sender`, and `awaitable_sender_base` ([Capy](https://github.com/cppalliance/capy) `example/awaitable-sender`) lets one operation type satisfy both _ContextAwaitable_ and `std::execution::sender`.
-- **Zero-frame bridges via `root_work_base` and `work_node`:** Using `frame_cb` and `to_coroutine_handle` (proposed for standardization in P4126), `root_work_base<Derived>` lets both P2300 sender `operation_state`s and callback-driven frameworks (such as [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) and BDE `std::pmr::memory_resource` / `bslma::Allocator` arenas) drive any `ContextAwaitable` without allocating a trampoline coroutine frame. In the other direction, `coro_chain::operator()()` submits directly to `asio::post`, and `work_node` callbacks share `work_queue` and `Executor::post(work_item&&)` with coroutines.
+- **Consuming senders from coroutines:** [P4092R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4092r1.pdf) specifies `await_sender` to `co_await` a sender and return to the I/O executor.
+- **Consuming awaitables from senders:** [P4093R2](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4093r2.pdf) specifies `as_sender`, and `awaitable_sender_base` in [Capy's `awaitable-sender` example](https://github.com/cppalliance/capy/tree/ccb7fc312991ea738f6c1e77bce5d1729884d70e/example/awaitable-sender) lets one operation type satisfy both _ContextAwaitable_ and `std::execution::sender`.
+- **Zero-frame bridges via `root_work_base` and `work_node`:** [`root_work_base`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L246) derives privately from opaque [`frame_cb`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L83), binds callbacks via [`frame_cb_target`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L64), and obtains its handle from `frame_cb::handle()` as proposed in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf). Both P2300 sender operation states and callback frameworks such as [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) and Bloomberg BDE, detailed in [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf), drive any `ContextAwaitable` with zero trampoline frames and call `safe_resume` on returned handles. In the other direction, `coro_chain::operator()()` submits directly to `asio::post`, while standalone `work_node` callbacks share `work_queue` and `Executor::post(work_item&&)` without touching `<coroutine>`.
 
 Historical executor analysis across [P0443R14](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p0443r14.html), [P1525R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1525r0.pdf), [P2464R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2021/p2464r0.html), and [P2453R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2453r0.html) is recorded in [P4094R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4094r0.pdf), [P4095R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4095r0.pdf), [P4096R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4096r0.pdf), [P4097R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4097r0.pdf), and [P4098R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4098r0.pdf).
 
@@ -501,6 +502,7 @@ This design was built bottom-up in [Capy](https://github.com/cppalliance/capy) a
 - **Two-argument `await_suspend(coroutine_handle<>, await_context const*)`** ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Section 4.2): Catches protocol mismatches at compile time. *Revisit if* the language adds static awaitable-promise checking without a custom signature.
 - **Out-of-band frame allocator propagation** (Section 8): Keeps coroutine signatures clean. *Revisit if* the language passes allocator context to `operator new` directly.
 - **Type-erased `executor_ref` and `work_item`/`coro_chain`** ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Section 4.3): Keeps `task<T>` at one template parameter and guarantees RAII chain teardown and mixed reactor queues. *Revisit if* vtable dispatch proves measurable against I/O latency.
+- **Standalone `work_node` decoupled from opaque `frame_cb`** ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Section 4.3, [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf)): Keeps precompiled C++17 queues independent of `<coroutine>` headers and leaves coroutine frame layout and calling conventions under implementation control inside `frame_cb`. *Revisit if* C++17 compatibility is no longer required.
 - **`await_context const*` pointer** ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Section 4.1): Makes borrowed ownership explicit.
 - **`execution_context` base class** ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Section 4.4): Gives RTTI-free per-context service singletons, two-phase reverse-creation shutdown, and the `is_shutdown()` signal for in-place chain teardown.
 
@@ -567,7 +569,7 @@ Inside this model, an `executor` controls where work runs (`dispatch` inline vs 
 
 ## Appendix B: `any_read_stream`
 
-This excerpt from [Capy](https://github.com/cppalliance/capy) shows how `any_read_stream` preserves _ContextAwaitable_ compliance across a type-erased boundary with zero per-read allocation (awaitable storage is preallocated at construction):
+This excerpt from Capy's [`any_read_stream.hpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/io/any_read_stream.hpp#L72) shows how `any_read_stream` preserves _ContextAwaitable_ compliance across a type-erased boundary with zero per-read allocation:
 
 ```cpp
 class any_read_stream
@@ -631,7 +633,7 @@ struct any_read_stream::vtable
 
 ## Appendix C: `context_awaitable_promise_base`
 
-Framework authors (Section 3.2) can inherit `context_awaitable_promise_base` to implement _ContextRunnable_ promise types:
+Framework authors (Section 3.2) can inherit [`context_awaitable_promise_base`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/context_awaitable_promise_base.hpp#L116) to implement _ContextRunnable_ promise types:
 
 ```cpp
 template<typename Derived>

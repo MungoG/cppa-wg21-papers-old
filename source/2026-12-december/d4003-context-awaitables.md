@@ -1,7 +1,7 @@
 ---
 title: "A Minimal Coroutine Execution Model"
 document: P4003R4
-date: 2026-12-06
+date: 2026-12-07
 intent: info
 audience: LEWG
 reply-to:
@@ -16,7 +16,7 @@ C++20 coroutines are an untapped resource in the standard. Their language mechan
 
 If we lean into coroutines with an open mind, we get everything. We get clean, natural code for users (`co_await f()`), high performance with zero steady-state allocations and RAII teardown, clean integration with `std::execution` ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html)) senders, and seamless compatibility with existing callback-driven codebases.
 
-The _ContextAwaitable_ protocol delivers three things at every suspension point: an executor, a stop token, and a frame allocator. A coroutine-free `work_item` and `work_queue` layer lets coroutine chains (`coro_chain`), native I/O operations, senders, and callbacks share one executor interface and clean up safely on shutdown. Everything in this paper comes from a complete implementation in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio) (see the self-contained [Compiler Explorer](https://godbolt.org/z/7sTasoP3f) example). This paper asks LEWG to advance this model.
+The _ContextAwaitable_ protocol delivers three things at every suspension point: an executor, a stop token, and a frame allocator. A coroutine-free `work_item` and `work_queue` layer lets coroutine chains (`coro_chain`), native I/O operations, senders, and callbacks share one executor interface and clean up safely on shutdown. Everything in this paper comes from a complete implementation in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio), illustrated by the self-contained [Compiler Explorer](https://godbolt.org/z/EdndEzM5c) example. This paper asks LEWG to advance this model.
 
 ---
 
@@ -25,9 +25,9 @@ The _ContextAwaitable_ protocol delivers three things at every suspension point:
 ### R4: December 2026
 
 * Renamed protocol symbols to match Capy: _IoAwaitable_ to _ContextAwaitable_, _IoRunnable_ to _ContextRunnable_, `io_env` to `await_context`, `io_awaitable_promise_base` to `context_awaitable_promise_base`, `get_cached_frame_allocator` / `set_cached_frame_allocator` to `get_current_frame_allocator` / `set_current_frame_allocator`, and `get_io_executor` to `get_context_executor`.
-* Replaced `continuation` with the unified `work` and `chain` hierarchy (`work_node`, `work_item`, `work_queue`, `coro_chain`, `chain_state`, `root_promise_base`, and `root_work_base`).
+* Replaced `continuation` with the unified `work` and `chain` hierarchy (`work_node`, `work_item`, `work_queue`, `coro_chain`, `chain_state`, `root_promise_base`, and `root_work_base`), keeping `work_node` as a standalone C++17 struct decoupled from `frame_cb`.
 * Updated _Executor_ to `dispatch(coro_chain&&)` and `post(work_item&&)` so coroutines, native I/O operations, senders, and callbacks share one queue and RAII teardown model.
-* Added Section 7 "One Operation Type Satisfies Both Protocols - Senders and Callbacks": the _AwaitableSender_ concept and `awaitable_sender_base` mixin prototyped in Capy, plus non-coroutine callback compatibility (such as Boost.Asio and BDE), citing [P4126R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4126r1.pdf) for `frame_cb` standardization.
+* Added Section 7 "One Operation Type Satisfies Both Protocols - Senders and Callbacks": the _AwaitableSender_ concept and `awaitable_sender_base` mixin prototyped in Capy, plus non-coroutine callback compatibility for Boost.Asio and BDE, citing [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf) for opaque `frame_cb` and `frame_cb_target` standardization.
 * Rewrote Abstract and Conclusion, updated Sections 2-6 with specific cross-references, moved Disclosure to the end, removed Suggested Straw Poll and References, switched to inline hyperlinks with minimal parentheticals, and compressed the text for ESL readers.
 
 ### R3: May 2026 (pre-Brno mailing)
@@ -72,9 +72,9 @@ If this proposal ships, the standard provides:
 | `work_node`, `work_item`, `work_queue` | Coroutine-free intrusive work and RAII FIFO queue |
 | `coro_chain`, `chain_state`, `root_promise_base`, `root_work_base` | RAII coroutine-chain ownership and non-coroutine bridges |
 
-The coroutine-free `work` types (`work_node`, `work_item`, `work_queue`) have no `<coroutine>` dependency. Non-coroutine code can post callbacks, native reactor operations, and sender operation states through the exact same `Executor::post(work_item&&)` used by coroutines.
+The coroutine-free `work` types (`work_node`, `work_item`, `work_queue`) have no `<coroutine>` dependency and compile in strict C++17 translation units independently of `frame_cb`. Non-coroutine code can post callbacks, native reactor operations, and sender operation states through the exact same `Executor::post(work_item&&)` used by coroutines.
 
-This protocol is a companion to [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) `std::execution`. [P4172R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4172r1.pdf) compares four alternatives - sender/receiver, Boost.Asio completion handlers, pure coroutine libraries, and ecosystem-only conventions - and explains why a shared standard vocabulary is needed.
+This protocol is a companion to [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) `std::execution`. [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) compares four alternatives - sender/receiver, Boost.Asio completion handlers, pure coroutine libraries, and ecosystem-only conventions - and explains why a shared standard vocabulary is needed.
 
 ---
 
@@ -137,7 +137,7 @@ run_async(ex)(my_coroutine());
 
 ### 3.5 How to Allocate
 
-Every coroutine has a frame. In Capy's allocation benchmark (`bench/allocation.cpp`: two million iterations of a 4-deep coroutine chain, 66 frames per iteration), a recycling frame allocator removes most of that cost:
+Every coroutine has a frame. In Capy's allocation benchmark ([`bench/allocation.cpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/bench/allocation.cpp): two million iterations of a 4-deep coroutine chain, 66 frames per iteration), a recycling frame allocator removes most of that cost:
 
 | Platform    | Frame Allocator  | Time (ms) | Speedup |
 |-------------|------------------|----------:|--------:|
@@ -225,7 +225,7 @@ struct context_awaiter
 
 The wrapper reads `p_->environment()` and forwards both `h` and `await_context const*` to the child. The child stores the pointer in its own promise, so propagation is automatic across the chain and `task<T>` needs only one template parameter. The `context_awaitable_promise_base` CRTP mixin provides `await_transform` and the `transform_awaitable` override point.
 
-The two-argument `await_suspend` is also a compile-time safety check. Mixing incompatible async models fails to compile instead of misbehaving at runtime (see [P4172R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4172r1.pdf) Section 5.1).
+The two-argument `await_suspend` is also a compile-time safety check. Mixing incompatible async models fails to compile instead of misbehaving at runtime (see [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) Section 5.1).
 
 ### 4.3 _Executor_ and the `work` / `chain` Layer
 
@@ -233,14 +233,17 @@ A core challenge in C++20 coroutines is teardown. In a chain `root -> a -> b -> 
 
 At the same time, I/O reactors need one FIFO queue that mixes coroutine chains, native reactor operations, sender operation states, and callbacks without heap allocation or pointer-tagging hacks.
 
-Capy solves both problems with a two-layer intrusive hierarchy:
+Capy solves both problems by splitting work scheduling, synthetic continuation handles, and coroutine chains across three layers:
 
-| Role | `work` (General, no `<coroutine>`) | `chain` (Coroutine-chain specialization) |
-|---|---|---|
-| Intrusive node base | `work_node` (`{resume, destroy, next}`) | `chain_state : work_node` (adds `leaf_`, `root_`, `ex_`, `alloc_`) |
-| 8-byte move-only RAII handle | `work_item` (owns `work_node*`) | `coro_chain : public work_item` (owns `chain_state*`) |
-| 16-byte RAII FIFO queue | `work_queue` (links `work_node*`, pops `work_item`) | *(uses `work_queue` directly)* |
-| Root segment mixin | `root_work_base<Derived>` (senders, callbacks) | `root_promise_base<Derived>` (root coroutines) |
+| Role | `work` (`<coroutine>`-free, C++17) | `frame_cb` ([P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), C++20) | `chain` & roots (C++20) |
+|---|---|---|---|
+| Intrusive queue node | [`work_node`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/work.hpp#L50) (`{resume, destroy, next}`) | - | [`chain_state`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/coro_chain.hpp#L217) `: work_node` |
+| Move-only RAII handle | [`work_item`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/work.hpp#L77) | - | [`coro_chain`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/coro_chain.hpp#L92) `: public work_item` |
+| RAII FIFO queue | [`work_queue`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/work.hpp#L215) | - | *uses `work_queue`* |
+| Continuation handle base | - | [`frame_cb`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L83), [`frame_cb_target`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L64) | *private base of non-coroutine roots* |
+| Root segment base | - | *inherited by `run_async_op` and `root_work_base`* | [`root_promise_base`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L120), [`root_work_base`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L246) |
+
+`work_node` is a standalone three-pointer standard-layout struct whose `resume` and `destroy` hooks take `work_node*` using the ordinary C++ calling convention. Keeping `work_node` separate from `frame_cb` ensures precompiled C++17 codebases such as Bloomberg BDE stay independent of `<coroutine>` headers and compiler frame ABIs, as shown in [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf) and [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf).
 
 Because `coro_chain` derives publicly from `work_item`, any `coro_chain&&` binds directly to `Executor::post(work_item&&)` and `work_queue::push(work_item&&)` with zero overhead:
 
@@ -284,7 +287,7 @@ public:
 - **`post(work_item&&)`** accepts any `work_item` - a `coro_chain`, a native reactor operation, a [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) `schedule` operation state, or a callback wrapper.
 - **RAII ownership and teardown:** Both `dispatch` and `post` take unique ownership on success and leave the handle intact if they throw. If a `work_item` or `work_queue` is destroyed without resuming (such as during `execution_context` shutdown), `~work_item()` calls `node->destroy(node)`. For a `coro_chain`, that unwinds the chain from `root_` (in place if the context is shutting down, or posted to its bound executor if still running).
 
-The `executor_ref` wrapper type-erases any _Executor_ in two pointers. One vtable indirection (~1-2 ns, see [Shachar Shemesh, CppCon 2023](https://www.youtube.com/watch?v=i5MAXAxp_Tw)) is small relative to I/O latency, and [P4172R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4172r1.pdf) Section 5.2 traces each requirement of _Executor_.
+The `executor_ref` wrapper type-erases any _Executor_ in two pointers. One vtable indirection (~1-2 ns, see [Shachar Shemesh, CppCon 2023](https://www.youtube.com/watch?v=i5MAXAxp_Tw)) is small relative to I/O latency, and [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) Section 5.2 traces each requirement of _Executor_.
 
 ### 4.4 `execution_context`
 
@@ -344,7 +347,7 @@ set_current_frame_allocator(
     std::pmr::memory_resource* mr) noexcept;
 ```
 
-Because `operator new` runs before the coroutine body, the allocator must be set before calling the coroutine (see [P4172R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4172r1.pdf) Section 8). When resuming a `coro_chain`, `coro_chain::resume()` (alongside `safe_resume`) saves and restores the thread-local pointer so other chains cannot overwrite the caller's allocator.
+Because `operator new` runs before the coroutine body, the allocator must be set before calling the coroutine (see [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) Section 8). When resuming a `coro_chain`, `coro_chain::resume()` (alongside `safe_resume`) saves and restores the thread-local pointer so other chains cannot overwrite the caller's allocator.
 
 ### 4.6 _ContextRunnable_ and Launch Functions
 
@@ -370,7 +373,7 @@ co_await run(pool)(alloc_heavy_op());
 co_await run(worker_ex, source.get_token(), pool)(compute());
 ```
 
-Both forms use two-phase invocation (`run_async(ex)(task())`) so the frame allocator is installed before the child coroutine's `operator new` runs (see [P4172R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4172r1.pdf) Section 7). _ContextRunnable_ specifies the required task and promise members:
+Both forms use two-phase invocation (`run_async(ex)(task())`) so the frame allocator is installed before the child coroutine's `operator new` runs (see [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) Section 7). _ContextRunnable_ specifies the required task and promise members:
 
 ```cpp
 template<typename T>
@@ -405,7 +408,7 @@ The _ContextAwaitable_ protocol and its `work` / `chain` layer prevent this trap
 - **Suspended:** `env->park(h)` records `h` in the root's `chain_state` and returns an 8-byte move-only `coro_chain` (a `work_item`). Queues and awaitables never hold an unowned raw handle.
 - **Teardown:** Resuming consumes the `coro_chain`; destroying an unresumed `coro_chain` (`~work_item()`) calls `chain_state::abandon()`, unwinding from `root_` (posted to its executor if still running, or destroyed in place after `is_shutdown()`).
 
-Combinators such as `when_all` and `when_any` in [Capy](https://github.com/cppalliance/capy) (`include/boost/capy/when_all.hpp`, `when_any.hpp`) build directly on this invariant:
+Combinators such as [`when_all`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/when_all.hpp) and [`when_any`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/when_any.hpp) in [Capy](https://github.com/cppalliance/capy) build directly on this invariant:
 
 ```cpp
 auto [ec, counts] = co_await when_all(std::move(reads));
@@ -414,13 +417,13 @@ auto result = co_await when_any(std::move(reads));
 
 ### 5.1 Structured Scopes Build on `work` and `chain`
 
-Fire-and-forget `run_async(ex)(task())` is only the synchronous `main()` boundary (like `sync_wait`; see [P4035R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r1.pdf)). Dynamic structured concurrency primitives such as `counting_scope` build directly on `root_work_base`, `coro_chain`, `await_context`, and `Executor::post(work_item&&)` - with zero trampoline coroutine frames, automatic `stop_token` propagation, and root-downward unwinding on shutdown (see the companion design paper [P4172R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4172r1.pdf)).
+Fire-and-forget `run_async(ex)(task())` is only the synchronous `main()` boundary (like `sync_wait`; see [P4035R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r1.pdf)). Dynamic structured concurrency primitives such as `counting_scope` build directly on `root_work_base`, `coro_chain`, `await_context`, and `Executor::post(work_item&&)` - with zero trampoline coroutine frames, automatic `stop_token` propagation, and root-downward unwinding on shutdown, detailed in [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) Section 7.3.
 
 ---
 
 ## 6. Why Not `std::execution::as_awaitable`?
 
-`std::execution` provides `std::execution::as_awaitable` to wrap a sender as an awaitable. Under type erasure, returning a sender requires heap-allocating the type-erased operation state on `connect` whenever it has no small-buffer optimization (SBO) or exceeds the SBO threshold (measured in [Capy's benchmarks](https://github.com/cppalliance/capy/blob/develop/doc/modules/ROOT/pages/benchmarks.adoc)):
+`std::execution` provides `std::execution::as_awaitable` to wrap a sender as an awaitable. Under type erasure, returning a sender requires heap-allocating the type-erased operation state on `connect` whenever it has no small-buffer optimization (SBO) or exceeds the SBO threshold (measured in [Capy's benchmarks](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/doc/modules/ROOT/pages/benchmarks.adoc)):
 
 | Property | Returns awaitable | Returns sender |
 |---|---|---|
@@ -429,7 +432,7 @@ Fire-and-forget `run_async(ex)(task())` is only the synchronous `main()` boundar
 | Inline completion (`await_ready`) | Yes (`await_ready()` completes without suspending, ~1 ns/op) | No (`as_awaitable::await_ready()` always returns `false`; `start()` runs post-suspend) |
 | Synchronous completion overhead | 0 (inline `await_ready()` or symmetric transfer) | `connect`/`start` + atomic check (~18 ns/op unless leaf defines custom `as_awaitable`; sender loops use trampoline at ~3-9 ns/op) |
 
-[P4090R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4090r1.pdf) analyzes this type-erasure allocation cost, and [P4091R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4091r1.pdf) explains why sender three-channel completion conflicts with compound I/O results such as `(error_code, size_t)`. Meanwhile, type erasure through `executor_ref` keeps `task<T>` at one template parameter and supports separate compilation and ABI stability (see [P4172R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4172r1.pdf) Section 6.2).
+[P4090R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4090r1.pdf) analyzes this type-erasure allocation cost, and [P4091R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4091r1.pdf) explains why sender three-channel completion conflicts with compound I/O results such as `(error_code, size_t)`. Meanwhile, type erasure through `executor_ref` keeps `task<T>` at one template parameter and supports separate compilation and ABI stability (see [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) Section 6.2).
 
 This model also fits beneath TAPS-shaped networking APIs such as [P3482R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3482r1.html), providing the coroutine execution layer without competing with the API surface.
 
@@ -441,7 +444,7 @@ Adopting _ContextAwaitable_ does not isolate I/O from `std::execution` or from e
 
 ### 7.1 `std::execution` Senders (_AwaitableSender_)
 
-In [Capy](https://github.com/cppalliance/capy) (`example/awaitable-sender`), an operation type can satisfy both _ContextAwaitable_ and `std::execution::sender`:
+In [Capy's `awaitable-sender` example](https://github.com/cppalliance/capy/tree/ccb7fc312991ea738f6c1e77bce5d1729884d70e/example/awaitable-sender), an operation type can satisfy both _ContextAwaitable_ and `std::execution::sender`:
 
 ```cpp
 template<class S>
@@ -479,14 +482,14 @@ For consuming senders from coroutines, see [P4092R1](https://www.open-std.org/jt
 
 ### 7.2 Zero-Frame Bridges with `root_work_base` and `work_node`
 
-Previously, bridging an awaitable to a sender cost one trampoline coroutine frame. In Capy, `root_work_base<Derived>` removes that frame by using `frame_cb` and `to_coroutine_handle(frame_cb&)` (whose language and ABI standardization is proposed separately in [P4126R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4126r1.pdf)).
+Previously, bridging an awaitable to a sender cost one trampoline coroutine frame. In Capy, [`root_work_base`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L246) removes that frame by deriving privately from [`frame_cb`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L83), whose opaque standardization is proposed separately in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf).
 
-`root_work_base` embeds a `chain_state` and `await_context` and exposes a synthetic `std::coroutine_handle<>` pointing to `frame_cb`. When `bind_chain` starts a _ContextAwaitable_, the child sees a normal handle and `await_context`, and calls `on_resume()` on completion or `on_abandon()` (mapping to `set_stopped()` for senders) on shutdown. Receivers that supply `get_context_executor` cross with zero heap allocations.
+`root_work_base` binds completion and destroy callbacks at compile time through [`frame_cb_target`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L64), embeds `chain_state` and `await_context`, and obtains a synthetic `std::coroutine_handle<>` from `this->handle()` inside [`bind_chain`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L289). The awaited _ContextAwaitable_ sees a normal handle and `await_context`, calling `on_resume()` on completion or `on_abandon()` on shutdown, which maps to `set_stopped()` for senders. When `await_suspend` returns a non-noop handle, the bridge invokes [`safe_resume`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/coro_chain.hpp#L58) so the child's frame allocator does not leak into caller thread-local storage. Receivers that supply `get_context_executor` cross with zero heap allocations.
 
-The exact same coroutine-free `work` layer serves callback-driven codebases such as Boost.Asio and Bloomberg BDE:
+The separate coroutine-free `work` layer serves callback-driven codebases such as Boost.Asio and Bloomberg BDE, documented in [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf):
 
-- **Mixed queues (`work_node`, `work_item`, `work_queue`):** Arena-allocated callbacks (using a `std::pmr::memory_resource`, such as BDE's `bslma::Allocator`) and [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) `schedule` operation states derive from `work_node` and enter `Executor::post(work_item&&)` and `work_queue` alongside `coro_chain`s with zero `<coroutine>` dependency and zero pointer-tagging.
-- **Asio and BDE bridges:** `coro_chain` and `work_item` provide `operator()()`, so `asio::post(ioc, std::move(chain))` submits and cleans up chains directly. In the reverse direction, callback code and Asio `AsyncReadStream` / `AsyncWriteStream` wrappers derive from `root_work_base` to await any _ContextAwaitable_ without allocating a coroutine trampoline frame.
+- **Mixed queues (`work_node`, `work_item`, `work_queue`):** Arena-allocated callbacks using a `std::pmr::memory_resource`, such as BDE's `bslma::Allocator`, and [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) `schedule` operation states derive from standalone `work_node` and enter `Executor::post(work_item&&)` and `work_queue` alongside `coro_chain` objects. Precompiled C++17 translation units stay free of `<coroutine>` and pointer-tagging.
+- **Asio and BDE bridges:** `coro_chain` and `work_item` provide `operator()()`, so `asio::post(ioc, std::move(chain))` submits and cleans up chains directly. In the reverse direction, callback code and Asio `AsyncReadStream` or `AsyncWriteStream` wrappers derive from `root_work_base` to await any _ContextAwaitable_ without allocating a trampoline frame.
 
 ---
 

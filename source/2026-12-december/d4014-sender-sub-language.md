@@ -1544,7 +1544,7 @@ The author provides information and serves at the pleasure of the committee.
 
 Falco is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Capy](https://github.com/cppalliance/capy), and [Corosio](https://github.com/cppalliance/corosio).
 
-The author does not propose standardizing networking. Instead, the minimal path is to standardize the small _ContextAwaitable_ and executor surface in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), published in the same mailing, together with `frame_cb` in [P4126R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4126r1.pdf), and let the ecosystem compete to provide the bridges and I/O runtimes.
+The author does not propose standardizing networking. Instead, the minimal path is to standardize the small _ContextAwaitable_ and executor surface in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), published in the same mailing, together with `frame_cb` in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), and let the ecosystem compete to provide the bridges and I/O runtimes.
 
 Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
 
