@@ -141,7 +141,7 @@ In [N3916](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2014/n3916.pdf), 
 
 By contrast, `std::execution::task` in [P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html) adds an `Environment` parameter to `task<T, Environment>`. Because `promise_type::operator new` executes before `connect` supplies a receiver, [P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html) and [P4453R1](https://isocpp.org/files/papers/P4453R1.html) must coordinate `std::allocator_arg_t` parameters with `get_scheduler_allocator`.
 
-[P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) shows that C++20 offers only parameter lists with `allocator_arg_t` or thread-local storage to pass an allocator to `operator new`. [P4089R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r0.pdf) shows that adding an `Environment` template parameter to `task` breaks cross-library composition.
+[P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) shows that C++20 offers only parameter lists with `allocator_arg_t` or thread-local storage to pass an allocator to `operator new`. [P4089R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r1.pdf) shows that adding an `Environment` template parameter to `task` breaks cross-library composition.
 
 Demo 3, in [`demo_3_arena_and_teardown.cpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/example/bde/demo_3_arena_and_teardown.cpp), keeps `capy::task<T>` at one template parameter and one pointer in size, verified by `sizeof(capy::task<int>) == sizeof(void*)` and `sizeof(capy::task<void>) == sizeof(void*)`.
 

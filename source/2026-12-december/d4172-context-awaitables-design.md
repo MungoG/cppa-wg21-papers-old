@@ -40,7 +40,7 @@ Read P4003R4 first for the specification; read this paper when you need the desi
 
 ## 1. Introduction
 
-The [Network Endeavor](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r0.pdf) ([P4100R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r0.pdf)) is a series of papers for coroutine-native I/O in C++. This paper records the design decisions behind [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), implemented in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio).
+The [Network Endeavor](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r1.pdf) ([P4100R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r1.pdf)) is a series of papers for coroutine-native I/O in C++. This paper records the design decisions behind [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), implemented in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio).
 
 ---
 
@@ -52,7 +52,7 @@ Without a shared waist, every library invents its own task type and environment.
 
 Leaving this vocabulary to the ecosystem has already been tested. [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) has existed for over twenty years, yet no shared coroutine execution protocol emerged across C++ networking libraries. Standardizing the narrow waist solves that coordination problem.
 
-Historical context on committee networking priorities appears in [P0592R5](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p0592r5.html), [P2452R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2452r0.html), [P2453R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2453r0.html), [P3185R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p3185r0.html), [P3482R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3482r1.html), and [P4099R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4099r0.pdf).
+Historical context on committee networking priorities appears in [P0592R5](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p0592r5.html), [P2452R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2452r0.html), [P2453R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2453r0.html), [P3185R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p3185r0.html), [P3482R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3482r1.html), and [P4099R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4099r1.pdf).
 
 ---
 
@@ -87,7 +87,7 @@ route_task serve_api(route_params& rp)
 
 A small group of experts builds task types (`task<T>`, `route_task`, `generator<T>`), combinators, and launch functions. They inherit `context_awaitable_promise_base` (Appendix C) or `root_promise_base`, and use `root_work_base` for non-coroutine bridges.
 
-Different domains need different task types (return policies, error handling, custom `await_transform`). [P4089R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r0.pdf) shows that adding an `Environment` template parameter to `task<T, E>` breaks cross-library composition. Keeping `task<T>` at one template parameter and passing `await_context` at runtime avoids that barrier.
+Different domains need different task types (return policies, error handling, custom `await_transform`). [P4089R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r1.pdf) shows that adding an `Environment` template parameter to `task<T, E>` breaks cross-library composition. Keeping `task<T>` at one template parameter and passing `await_context` at runtime avoids that barrier.
 
 ### 3.3 I/O Library Authors
 
@@ -169,7 +169,7 @@ concept ContextAwaitable =
 
 Because C++20 compilers call one-argument `await_suspend(coroutine_handle<>)`, `context_awaitable_promise_base::await_transform` wraps each _ContextAwaitable_ in a `context_awaiter` that forwards `p_->environment()` as the second argument.
 
-*Why not template on the promise type:* Standard `await_suspend(coroutine_handle<Promise>)` compiles silently when promise and awaitable belong to incompatible async models, causing runtime bugs. Two-argument `await_suspend(h, env)` makes model mismatches fail at compile time. (See [P4094R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4094r0.pdf) Section 6 on keeping protocol boundaries explicit.)
+*Why not template on the promise type:* Standard `await_suspend(coroutine_handle<Promise>)` compiles silently when promise and awaitable belong to incompatible async models, causing runtime bugs. Two-argument `await_suspend(h, env)` makes model mismatches fail at compile time. (See [P4094R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4094r1.pdf) Section 6 on keeping protocol boundaries explicit.)
 
 ### 5.2 _Executor_
 
@@ -203,7 +203,7 @@ When a `coro_chain` is destroyed without resuming, `~work_item()` triggers `chai
 
 ### 5.4 `std::stop_token`
 
-Stop tokens flow forward from the launch site to the I/O object (`CancelIoEx`, `IORING_OP_ASYNC_CANCEL`, `close()`). Cancellation is cooperative: the OS operation finishes with an error code and the coroutine always resumes to clean up normally, avoiding the dual-path complexity analyzed in [P4096R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4096r0.pdf) and [P3409R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p3409r0.html) (following [P2175R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p2175r0.html)).
+Stop tokens flow forward from the launch site to the I/O object (`CancelIoEx`, `IORING_OP_ASYNC_CANCEL`, `close()`). Cancellation is cooperative: the OS operation finishes with an error code and the coroutine always resumes to clean up normally, avoiding the dual-path complexity analyzed in [P4096R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4096r1.pdf) and [P3409R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p3409r0.html) (following [P2175R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p2175r0.html)).
 
 ### 5.5 `execution_context`
 
@@ -219,7 +219,7 @@ Launch functions cannot `co_await`, so they need `handle()`, `exception()`, `rel
 
 ### 6.2 `executor_ref`
 
-`executor_ref` type-erases any _Executor_ in two pointers (`dispatch(coro_chain&&)` and `post(work_item&&)`). Because I/O coroutines already allocate frames whose lifetimes depend on external events (preventing HALO, see [P2477R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2477r3.html)), type-erasing the executor keeps `task<T>` at one template parameter (avoiding `task<T, E>` in [N5014](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/n5014.pdf) and [P4089R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r0.pdf)), enables separate compilation, and preserves ABI stability (unlike full-template stacks discussed in [N4046](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2014/n4046.pdf) and [P4099R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4099r0.pdf)).
+`executor_ref` type-erases any _Executor_ in two pointers (`dispatch(coro_chain&&)` and `post(work_item&&)`). Because I/O coroutines already allocate frames whose lifetimes depend on external events (preventing HALO, see [P2477R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2477r3.html)), type-erasing the executor keeps `task<T>` at one template parameter (avoiding `task<T, E>` in [N5014](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/n5014.pdf) and [P4089R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r1.pdf)), enables separate compilation, and preserves ABI stability (unlike full-template stacks discussed in [N4046](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2014/n4046.pdf) and [P4099R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4099r1.pdf)).
 
 ### 6.3 `memory_resource`
 
@@ -233,7 +233,7 @@ Coroutine frames have repeating sizes and nested lifetimes. In Capy's allocation
 | Apple clang | Recycling | 2297.08 | 1.55x |
 | Apple clang | `std::allocator` | 3565.49 | - |
 
-([P0054R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2015/p0054r0.html) established `operator new` as the frame allocation hook; [P2006R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p2006r0.pdf) and [P4095R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4095r0.pdf) compare frame and basis-operation lifetimes against [P1525R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1525r0.pdf).)
+([P0054R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2015/p0054r0.html) established `operator new` as the frame allocation hook; [P2006R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p2006r0.pdf) and [P4095R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4095r1.pdf) compare frame and basis-operation lifetimes against [P1525R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1525r0.pdf).)
 
 #### 6.3.1 The Recycling Pattern
 
@@ -245,7 +245,7 @@ In a server loop (accept, read, parse, write), the same coroutines run with the 
 
 ### 7.1 `run_async`
 
-Synchronous code launches the first coroutine with `run_async` (see [P4035R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r0.pdf)):
+Synchronous code launches the first coroutine with `run_async` (see [P4035R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r1.pdf)):
 
 ```cpp
 int main()
@@ -264,7 +264,7 @@ Inside a coroutine, `co_await run(ex, token, alloc)(subtask())` switches executo
 
 ### 7.3 Dynamic Scopes (`counting_scope`)
 
-Critics sometimes point to fire-and-forget `run_async(ex)(task())` and argue that coroutines lack structured concurrency. That confuses the synchronous `main()` escape hatch ([P4035R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r0.pdf)) with the concurrency primitives. A dynamic `counting_scope` is built directly from `root_work_base`, `coro_chain`, `await_context`, and `Executor::post(work_item&&)`:
+Critics sometimes point to fire-and-forget `run_async(ex)(task())` and argue that coroutines lack structured concurrency. That confuses the synchronous `main()` escape hatch ([P4035R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r1.pdf)) with the concurrency primitives. A dynamic `counting_scope` is built directly from `root_work_base`, `coro_chain`, `await_context`, and `Executor::post(work_item&&)`:
 
 ```cpp
 class counting_scope
@@ -479,10 +479,10 @@ No executor, allocator, or stop-token parameters clutter business logic, and `ex
 [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) excels at DAG-shaped parallel and GPU compute graphs. Byte-oriented I/O is mostly sequential chains. The two models complement each other and connect cleanly in both directions:
 
 - **Consuming senders from coroutines:** [P4092R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4092r1.pdf) specifies `await_sender` to `co_await` a sender and return to the I/O executor.
-- **Consuming awaitables from senders:** [P4093R2](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4093r2.pdf) specifies `as_sender`, and `awaitable_sender_base` in [Capy's `awaitable-sender` example](https://github.com/cppalliance/capy/tree/ccb7fc312991ea738f6c1e77bce5d1729884d70e/example/awaitable-sender) lets one operation type satisfy both _ContextAwaitable_ and `std::execution::sender`.
+- **Consuming awaitables from senders:** [P4093R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4093r1.pdf) specifies `as_sender`, and `awaitable_sender_base` in [Capy's `awaitable-sender` example](https://github.com/cppalliance/capy/tree/ccb7fc312991ea738f6c1e77bce5d1729884d70e/example/awaitable-sender) lets one operation type satisfy both _ContextAwaitable_ and `std::execution::sender`.
 - **Zero-frame bridges via `root_work_base` and `work_node`:** [`root_work_base`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L246) derives privately from opaque [`frame_cb`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L83), binds callbacks via [`frame_cb_target`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L64), and obtains its handle from `frame_cb::handle()` as proposed in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf). Both P2300 sender operation states and callback frameworks such as [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) and Bloomberg BDE, detailed in [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf), drive any `ContextAwaitable` with zero trampoline frames and call `safe_resume` on returned handles. In the other direction, `coro_chain::operator()()` submits directly to `asio::post`, while standalone `work_node` callbacks share `work_queue` and `Executor::post(work_item&&)` without touching `<coroutine>`.
 
-Historical executor analysis across [P0443R14](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p0443r14.html), [P1525R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1525r0.pdf), [P2464R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2021/p2464r0.html), and [P2453R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2453r0.html) is recorded in [P4094R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4094r0.pdf), [P4095R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4095r0.pdf), [P4096R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4096r0.pdf), [P4097R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4097r0.pdf), and [P4098R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4098r0.pdf).
+Historical executor analysis across [P0443R14](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p0443r14.html), [P1525R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1525r0.pdf), [P2464R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2021/p2464r0.html), and [P2453R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2453r0.html) is recorded in [P4094R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4094r1.pdf), [P4095R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4095r1.pdf), [P4096R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4096r1.pdf), [P4097R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4097r1.pdf), and [P4098R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4098r1.pdf).
 
 ---
 
@@ -492,7 +492,7 @@ This design was built bottom-up in [Capy](https://github.com/cppalliance/capy) a
 
 ### 11.1 Alternative and Complementary Designs
 
-- **Sender/receiver ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html)):** Strong for DAGs and heterogeneous compute; less suited to byte-oriented I/O coroutines because `task<T, E>` adds a second template parameter and lacks built-in frame-allocator propagation (see [P4007R3](https://isocpp.org/files/papers/P4007R3.pdf) and [P4014R2](https://isocpp.org/files/papers/P4014R2.pdf)). Notably, `exec::function` in stdexec ([NVIDIA/stdexec#2040](https://github.com/NVIDIA/stdexec/pull/2040)) independently adopted a `get_frame_allocator` query inspired by Capy's recycling allocator.
+- **Sender/receiver ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html)):** Strong for DAGs and heterogeneous compute; less suited to byte-oriented I/O coroutines because `task<T, E>` adds a second template parameter and lacks built-in frame-allocator propagation (see [P4007R3](https://isocpp.org/files/papers/P4007R3.pdf) and [P4014R3](https://isocpp.org/files/papers/P4014R3.pdf)). Notably, `exec::function` in stdexec ([NVIDIA/stdexec#2040](https://github.com/NVIDIA/stdexec/pull/2040)) independently adopted a `get_frame_allocator` query inspired by Capy's recycling allocator.
 - **[Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) completion handlers:** Mature and widely deployed, but lacks standard frame-allocator propagation.
 - **Pure coroutine libraries (`cppcoro`, `libcoro`):** Simple, but mutually incompatible without a shared protocol.
 - **Do nothing:** Twenty years without a standard waist produced isolated ecosystems (Section 2).
@@ -707,7 +707,7 @@ Derived promise types should override `transform_awaitable` rather than `await_t
 
 ## Disclosure
 
-The author provides information and serves at the pleasure of the committee. This paper is part of the [Network Endeavor](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r0.pdf) ([P4100R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r0.pdf)). Falco and Gerbino developed and maintain [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio) and believe coroutine-native I/O is a practical foundation for networking in C++. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
+The author provides information and serves at the pleasure of the committee. This paper is part of the [Network Endeavor](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r1.pdf) ([P4100R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r1.pdf)). Falco and Gerbino developed and maintain [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio) and believe coroutine-native I/O is a practical foundation for networking in C++. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
 
 This paper asks for nothing.
 
