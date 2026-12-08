@@ -572,7 +572,8 @@ sch.post([] {
 ```cpp
 auto sndr = write_env(
     process_file(path),
-    prop(get_allocator, pool_alloc));
+    prop(std::get_allocator,
+         pool_alloc));
 ```
 
 The reader can shape the environment for an inner operation. Override the allocator, substitute a scheduler, or inject custom context - `process_file(path)` and every child sender inside it see the modified environment without any change to its function signature, while later stages piped after `write_env` keep the outer environment.
@@ -734,7 +735,7 @@ std::variant<std::tuple<row>, std::tuple<int>>
 auto sndr = dequeue(work_queue)
           | stopped_as_optional;
 // value(item) -> value(std::optional(item))
-// stopped()   -> value(std::optional())
+// stopped()   -> value(std::optional<item_type>())
 ```
 
 Cancellation becomes an empty optional; values become engaged optionals. Both paths merge onto the value channel - the reader handles both cases with a single `if`.
@@ -787,7 +788,8 @@ Do the same thing to every element. The `bulk` family is a parallel for-loop exp
 
 ```cpp
 auto sndr = just(records)
-          | bulk(std::execution::par,
+          | bulk(
+                std::execution::par,
                 records.size(),
                 [](std::size_t i,
                    auto& recs) {
@@ -916,7 +918,7 @@ scope.wait_all();
 
 ### 10.2 `spawn`
 
-`spawn(sndr, token)` (or `spawn(sndr, token, env)`) is a sender consumer returning `void`. It associates `sndr` with `token`, dynamically allocates the operation state using `get_allocator` (defaulting to `std::allocator<void>`), connects `sndr`, and eagerly starts it if the scope is still open.
+`spawn(sndr, token)` (or `spawn(sndr, token, env)`) is a sender consumer returning `void`. It associates `sndr` with `token`, dynamically allocates the operation state using `std::get_allocator` (defaulting to `std::allocator<void>`), connects `sndr`, and eagerly starts it if the scope is still open (`sndr` must have a `set_value()` completion and handle any errors beforehand).
 
 ```cpp
 counting_scope scope;
@@ -1018,9 +1020,11 @@ task<void> work() {
     process(buf);
 }
 
-sync_wait(
-    starts_on(pool.get_scheduler(),
-              work()));
+int main() {
+    sync_wait(
+        starts_on(pool.get_scheduler(),
+                  work()));
+}
 ```
 
 The `task_scheduler` uses small-object optimization to avoid allocation for common scheduler types. The type erasure is the cost of not knowing the scheduler type at coroutine definition time. The programmer has everything they need: The scheduler is obtained automatically, the affinity is maintained transparently, and the type erasure overhead is minimal.
@@ -1062,7 +1066,7 @@ task<void> affine_demo() {
 
 Scheduler affinity means the programmer can reason about execution context the same way they reason about synchronous code - each line runs on the same context as the line before it. The `affine` insertion is invisible. The rescheduling happens only when necessary - if the sender already completes on the correct scheduler, `affine` skips the transition.
 
-Note one structural limit at the sender boundary: Because sender `start` and completion functions return `void`, C++20 symmetric transfer cannot cross a sender `await_transform` boundary. [P3801R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3801r0.html) documents that awaiting inline-completing senders in a loop grows the C call stack, and Croydon declined [P2583R4](https://isocpp.org/files/papers/P2583R4.pdf) for C++26.
+Note one structural limit at the sender boundary: Because sender `start` and completion functions return `void`, C++20 symmetric transfer cannot cross a sender `await_transform` boundary. [P3801R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3801r0.html) documents that awaiting inline-completing senders in a loop grows the call stack, and Croydon declined [P2583R4](https://isocpp.org/files/papers/P2583R4.pdf) for C++26.
 
 ### 11.6 Allocator Support
 
@@ -1140,7 +1144,7 @@ In C++26, `co_await just_stopped()` cancels the coroutine, completing on the sto
 ```cpp
 task<void> check_cancel() {
     auto token = co_await
-        read_env(get_stop_token);
+        read_env(std::get_stop_token);
     if (token.stop_requested())
         co_await just_stopped();
     co_return;
@@ -1304,23 +1308,23 @@ auto collision_pipeline(
         sensor_array const& sensors,
         vehicle_state const& state) {
     return read_sensors(sensors)
-         | then([&sensors, state](
+         | then([state](
                     sensor_data data) {
                return detect_obstacles(
                    data, state);
            })
          | let_value(
                [](obstacle_set obstacles) {
-               if (obstacles.imminent())
-                   return just(brake_cmd{
-                       obstacles.severity()});
-               return just(
-                   brake_cmd::none());
-           });
+                   if (obstacles.imminent())
+                       return just(brake_cmd{
+                           obstacles.severity()});
+                   return just(
+                       brake_cmd::none());
+               });
 }
 ```
 
-The `task` is a sender. The pipeline consumes it with `then` and `let_value` (capturing `state` by value so a returned sender does not dangle if a caller stores it, while `sensors` must outlive the awaited operation). The branching inside `let_value` returns different `brake_cmd` values - both branches return the same sender type, so no type erasure is needed. When two branches return different sender types instead, `let_value` needs a sum type such as `exec::variant_sender` (proposed by Robert Leahy in [P4329R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4329r0.pdf)), and caller-owned I/O buffers must be lifted into `just` and `let_value` ([P4045R0](https://isocpp.org/files/papers/P4045R0.pdf) Section 3).
+The `task` is a sender. The pipeline consumes it with `then` and `let_value` (capturing `state` by value so it does not dangle if stored, while `read_sensors` keeps the `sensors` reference for the awaited read). The branching inside `let_value` returns different `brake_cmd` values - both branches return the same sender type, so no type erasure is needed. When two branches return different sender types instead, `let_value` needs a sum type such as `exec::variant_sender` (proposed by Robert Leahy in [P4329R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4329r0.pdf)), and caller-owned I/O buffers must be lifted into `just` and `let_value` ([P4045R0](https://isocpp.org/files/papers/P4045R0.pdf) Section 3).
 
 ### 12.3 Actuator Command
 
@@ -1409,12 +1413,11 @@ task<actuator_result> safety_controller(
                     cmd);
         }
         co_return actuator_result::none();
-    } catch (...) {
-        co_await
-            brakes.emergency_stop();
-        co_return
-            actuator_result::emergency();
-    }
+    } catch (...) {}
+    // co_await cannot appear in catch
+    co_await brakes.emergency_stop();
+    co_return
+        actuator_result::emergency();
 }
 ```
 
@@ -1426,9 +1429,16 @@ The following examples are drawn from the [stdexec](https://github.com/NVIDIA/st
 
 ### 13.1 The Backtracker
 
-A recursive tree search with continuation-passing failure recovery, drawn from [backtrack.cpp](https://github.com/steve-downey/sender-examples/blob/main/src/examples/backtrack.cpp) in the sender-examples repository. The `search_tree` function traverses a binary tree looking for a node that satisfies a predicate. When a subtree yields no match, the failure continuation - itself a sender - takes over.
+A recursive tree search with continuation-passing failure recovery, adapted from [backtrack.cpp](https://github.com/steve-downey/sender-examples/blob/main/src/examples/backtrack.cpp) in the sender-examples repository (using `exec::any_sender` with `exec::any_receiver` and `schedule(sch)` rather than `on(sch, just())` so the erased receiver needs no start-scheduler query). The `search_tree` function traverses a binary tree looking for a node that satisfies a predicate. When a subtree yields no match, the failure continuation - itself a sender - takes over.
 
 ```cpp
+template <class... Sigs>
+using any_sender_of =
+    exec::any_sender<
+        exec::any_receiver<
+            completion_signatures<
+                Sigs...>>>;
+
 using any_node_sender = any_sender_of<
     set_value_t(tree::NodePtr),
     set_stopped_t(),
@@ -1444,7 +1454,7 @@ auto search_tree(
         return std::move(fail);
     if (test(tree))
         return just(tree);
-    return on(sch, just())
+    return schedule(sch)
       | let_value(
             [=, fail = std::move(fail)]()
                 mutable {
@@ -1452,7 +1462,7 @@ auto search_tree(
                 test,
                 tree->left(),
                 sch,
-                on(sch, just())
+                schedule(sch)
                   | let_value(
                         [=, fail =
                             std::move(fail)]()
@@ -1467,7 +1477,7 @@ auto search_tree(
 }
 ```
 
-The function is recursive Kleisli composition with type-erased return. Each recursive call nests another `let_value` lambda that captures and moves the failure sender. The reader must trace the `fail` parameter through three levels of `std::move` to understand which path executes. The `any_sender_of<>` type alias uses a type-erased sender facility from [any_sender_of.hpp](https://github.com/NVIDIA/stdexec/blob/main/include/exec/any_sender_of.hpp) in [stdexec](https://github.com/NVIDIA/stdexec) - it is not part of C++26. Without type erasure, the recursive return type would be infinite. Under `[dcl.spec.auto#13]` ([P4034R0](https://isocpp.org/files/papers/P4034R0.pdf)), returning deduced `auto` also prevents separate `.cpp` compilation, while erasing senders through `exec::any_sender` allocates twice per `read_some` operation in [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) Section 4.
+The function is recursive Kleisli composition with type-erased return. Each recursive call nests another `let_value` lambda that captures and moves the failure sender. The reader must trace the `fail` parameter through three levels of `std::move` to understand which path executes. The `any_sender_of<>` alias wraps `exec::any_sender` and `exec::any_receiver` from [any_sender_of.hpp](https://github.com/NVIDIA/stdexec/blob/main/include/exec/any_sender_of.hpp) in [stdexec](https://github.com/NVIDIA/stdexec) - it is not part of C++26. Without type erasure, the recursive return type would be infinite. Under `[dcl.spec.auto#13]` ([P4034R0](https://isocpp.org/files/papers/P4034R0.pdf)), returning deduced `auto` also prevents separate `.cpp` compilation, while erasing senders through `exec::any_sender` allocates twice per `read_some` operation in [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) Section 4.
 
 The equivalent program:
 
@@ -1489,7 +1499,7 @@ auto search_tree(auto test,
 
 ### 13.2 The `retry` Algorithm
 
-A complete sender algorithm implementation from [retry.hpp](https://github.com/NVIDIA/stdexec/blob/main/examples/algorithms/retry.hpp) in the [stdexec](https://github.com/NVIDIA/stdexec) examples. Where the preceding sections show how to *use* sender algorithms, this example shows how to *implement* one. The `retry` algorithm re-executes a sender whenever it completes with an error. The code uses stdexec extension utilities (`exec::receiver_adaptor`, `transform_completion_signatures`), pre-[P3164R4](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3164r4.html) zero-argument `get_completion_signatures()`, and macros (`STDEXEC_TRY`, `STDEXEC_CATCH_ALL`) that are not part of the C++26 standard library, and `stdexec::sender_t` appears under its pre-[P4154R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4154r0.html) spelling (which C++26 renamed to `sender_tag`). Some names appear unqualified because the original source uses `using namespace` directives omitted here for brevity.
+A complete sender algorithm implementation from [retry.hpp](https://github.com/NVIDIA/stdexec/blob/main/examples/algorithms/retry.hpp) in the [stdexec](https://github.com/NVIDIA/stdexec) examples. Where the preceding sections show how to *use* sender algorithms, this example shows how to *implement* one. The `retry` algorithm re-executes a sender whenever it completes with an error. The code uses stdexec extension utilities (`exec::receiver_adaptor`, `stdexec::__transform_completion_signatures_t`), C++26 `sender_tag` ([P4154R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4154r0.html)), and macros (`STDEXEC_TRY`, `STDEXEC_CATCH_ALL`) where the extension utilities and macros are not part of the C++26 standard library. Some names appear unqualified because the original source uses `using namespace` directives omitted here for brevity.
 
 ```cpp
 template <class Fun>
@@ -1571,7 +1581,7 @@ struct _op {
 template <class S>
 struct _retry_sender {
     using sender_concept =
-        stdexec::sender_t;
+        stdexec::sender_tag;
     S s_;
 
     explicit _retry_sender(S s)
@@ -1585,12 +1595,12 @@ struct _retry_sender {
         completion_signatures<
             set_value_t(Args...)>;
 
-    template <class... Env>
+    template <class Self, class... Env>
     static consteval auto
     get_completion_signatures()
-        -> transform_completion_signatures<
+        -> stdexec::__transform_completion_signatures_t<
             completion_signatures_of_t<
-                S, Env...>,
+                S&, Env...>,
             completion_signatures<
                 set_error_t(
                     std::exception_ptr)>,
@@ -1619,7 +1629,7 @@ auto retry(S s) -> sender auto {
 }
 ```
 
-The implementation demonstrates receiver adaptation, operation state lifecycle management, completion signature transformation, and the deferred construction pattern. The `_retry_receiver` intercepts `set_error` and calls `_retry()`, which destroys the nested operation state, reconnects the sender, and restarts it. The `_retry_sender` uses `transform_completion_signatures` to remove error signatures from the public interface, since the retry loop absorbs errors internally.
+The implementation demonstrates receiver adaptation, operation state lifecycle management, completion signature transformation, and the deferred construction pattern. The `_retry_receiver` intercepts `set_error` and calls `_retry()`, which destroys the nested operation state, reconnects the sender, and restarts it. The `_retry_sender` uses `stdexec::__transform_completion_signatures_t` to remove error signatures from the public interface, since the retry loop absorbs errors internally.
 
 The equivalent program (accepting a sender factory `make_sender` because `co_await` consumes a single-shot sender once rather than reconnecting a stored sender `S`, and propagating `set_stopped` directly rather than trapping it):
 
@@ -1665,8 +1675,9 @@ auto lookup_in(
     std::string key,
     std::pmr::memory_resource& frames)
 {
-    return store.get(std::move(key))
-        | write_env(prop(
+    return write_env(
+        store.get(std::move(key)),
+        prop(
             get_frame_allocator,
             std::pmr::polymorphic_allocator<>{
                 &frames}));
@@ -1698,6 +1709,8 @@ Falco is President of The C++ Alliance, which funds GCC and Clang compiler engin
 The authors do not propose standardizing networking. Instead, the minimal _ContextAwaitable_ and executor surface documented in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), published in the same mailing, together with the `frame_cb` design explored in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), allows the ecosystem to compete in providing bridges and I/O runtimes.
 
 Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
+
+One limitation of this paper is that its examples use illustrative domain primitives and were compile-checked against `NVIDIA/stdexec` rather than a shipping standard-library C++26 `<execution>` implementation.
 
 This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4034R0](https://isocpp.org/files/papers/P4034R0.pdf), [P4045R0](https://isocpp.org/files/papers/P4045R0.pdf), [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf), and [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf).
 
