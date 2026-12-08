@@ -184,7 +184,7 @@ task<int> read_frame(stream& s) {
 }
 ```
 
-Both models represent clear trade-offs: `std::allocator_arg_t` makes allocation explicit per call while updating coroutine signatures (and splitting `task<T, Environment>` types when `Environment` varies across libraries per [P4089R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r1.pdf)), whereas `get_current_frame_allocator()` preserves uniform signatures on hosted platforms.
+Both models represent clear trade-offs: `std::allocator_arg_t` makes allocation explicit per call while updating coroutine signatures (and splitting `task<T, Environment>` types when `Environment` varies across libraries per [P4089R2](https://isocpp.org/files/papers/P4089R2.pdf)), whereas `get_current_frame_allocator()` preserves uniform signatures on hosted platforms.
 
 ### 4.2 Ian Petersen's Deferred Model Allocates at `connect()` Without Ambient State
 

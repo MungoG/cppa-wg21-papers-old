@@ -1095,7 +1095,7 @@ auto sndr = allocated_work(
     21);
 ```
 
-For a single call supplying `std::allocator_arg`, the frame avoids global `operator new`. Across multi-layer coroutine chains, [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) shows every intermediate coroutine must forward `std::allocator_arg`, [P4089R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r1.pdf) documents that distinct `Environment` types split task interfaces across libraries, and [P4123R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4123r0.pdf) counts 40 extra spec-mandated sender operations in a five-coroutine, ten-read HTTP session.
+For a single call supplying `std::allocator_arg`, the frame avoids global `operator new`. Across multi-layer coroutine chains, [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) shows every intermediate coroutine must forward `std::allocator_arg`, [P4089R2](https://isocpp.org/files/papers/P4089R2.pdf) documents that distinct `Environment` types split task interfaces across libraries, and [P4123R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4123r0.pdf) counts 40 extra spec-mandated sender operations in a five-coroutine, ten-read HTTP session.
 
 ### 11.7 `co_yield with_error(e)` and Terminal `co_return`
 

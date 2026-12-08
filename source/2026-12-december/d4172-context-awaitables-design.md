@@ -88,7 +88,7 @@ route_task serve_api(route_params& rp)
 
 A small group of experts builds task types (`task<T>`, `route_task`, `generator<T>`), combinators, and launch functions. They inherit `context_awaitable_promise_base` (Appendix C) or `root_promise_base`, and use `root_work_base` for non-coroutine bridges.
 
-Different domains need different task types (return policies, error handling, custom `await_transform`). [P4089R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r1.pdf) shows that adding an `Environment` template parameter to `task<T, E>` breaks cross-library composition. Keeping `task<T>` at one template parameter and passing `await_context` at runtime avoids that barrier.
+Different domains need different task types (return policies, error handling, custom `await_transform`). [P4089R2](https://isocpp.org/files/papers/P4089R2.pdf) shows that adding an `Environment` template parameter to `task<T, E>` breaks cross-library composition. Keeping `task<T>` at one template parameter and passing `await_context` at runtime avoids that barrier.
 
 ### 3.3 I/O Library Authors
 
@@ -220,7 +220,7 @@ Launch functions cannot `co_await`, so they need `handle()`, `exception()`, `rel
 
 ### 6.2 `executor_ref`
 
-`executor_ref` type-erases any _Executor_ in two pointers (the target executor pointer and a static vtable pointer). Because I/O coroutines already allocate frames whose lifetimes depend on external events (preventing HALO, see [P2477R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2477r3.html)), type-erasing the executor keeps `task<T>` at one template parameter (avoiding `task<T, E>` in [N5014](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/n5014.pdf) and [P4089R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r1.pdf)), enables separate compilation, and preserves ABI stability (unlike full-template stacks discussed in [N4046](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2014/n4046.pdf) and [P4099R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4099r1.pdf)).
+`executor_ref` type-erases any _Executor_ in two pointers (the target executor pointer and a static vtable pointer). Because I/O coroutines already allocate frames whose lifetimes depend on external events (preventing HALO, see [P2477R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2477r3.html)), type-erasing the executor keeps `task<T>` at one template parameter (avoiding `task<T, E>` in [N5014](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/n5014.pdf) and [P4089R2](https://isocpp.org/files/papers/P4089R2.pdf)), enables separate compilation, and preserves ABI stability (unlike full-template stacks discussed in [N4046](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2014/n4046.pdf) and [P4099R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4099r1.pdf)).
 
 ### 6.3 `memory_resource`
 

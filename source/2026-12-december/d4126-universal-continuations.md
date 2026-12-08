@@ -221,7 +221,7 @@ This paper asks for nothing.
 
 ## Acknowledgments
 
-- **Gor Nishanov** - For the C++20 coroutine model ([P0912R5](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p0912r5.html)).
+- **The late Gor Nishanov** - Remembered for the C++20 coroutine model ([P0912R5](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p0912r5.html)).
 - **Christopher Kohlhoff** - For Resumable Expressions ([P0114R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2015/p0114r0.pdf)) and continuation executors ([P0113R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2015/p0113r0.html)).
 - **Geoff Romer, James Dennett, and Chandler Carruth** - For frame-visibility analysis ([P1063R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2018/p1063r0.pdf)).
 - **Lewis Baker** - For unifying frame models ([P1342R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2018/p1342r0.pdf)).

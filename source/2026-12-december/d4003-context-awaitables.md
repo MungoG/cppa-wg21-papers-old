@@ -528,7 +528,7 @@ This paper asks for nothing.
 
 ## Acknowledgments
 
-**Gor Nishanov** - For the C++20 coroutines language feature that this protocol builds on.
+**The late Gor Nishanov** - Remembered for the C++20 coroutines language feature that this protocol builds on.
 
 **Christopher Kohlhoff** - For the `execution_context`, executor, and service model in [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html), proved in production over two decades.
 
