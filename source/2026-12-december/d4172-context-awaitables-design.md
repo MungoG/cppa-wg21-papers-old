@@ -210,7 +210,7 @@ Launch functions cannot `co_await`, so they need `handle()`, `exception()`, `rel
 
 ### 6.3 `memory_resource`
 
-Coroutine frames have repeating sizes and nested lifetimes. In Capy's allocation benchmark ([`bench/allocation.cpp`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/bench/allocation.cpp): two million iterations of a 4-deep coroutine chain, 66 frames per iteration), a recycling `std::pmr::memory_resource` yields a 3.1x speedup over `std::allocator` and 1.28x over `mimalloc`:
+Coroutine frames have repeating sizes and nested lifetimes. In static-library runs of Capy's allocation benchmark ([`bench/allocation.cpp`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/bench/allocation.cpp) and [`benchmarks.adoc`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/doc/modules/ROOT/pages/benchmarks.adoc): two million iterations of a 4-deep coroutine chain, 66 frames per iteration), a recycling `std::pmr::memory_resource` yields a 1.26x to 3.10x speedup over `std::allocator` (and 1.28x over `mimalloc` on MSVC):
 
 | Platform | Frame Allocator | Time (ms) | Speedup |
 |---|---|---:|---:|
@@ -219,6 +219,9 @@ Coroutine frames have repeating sizes and nested lifetimes. In Capy's allocation
 | MSVC | `std::allocator` | 3926.9 | - |
 | Apple clang | Recycling | 2297.08 | 1.55x |
 | Apple clang | `std::allocator` | 3565.49 | - |
+| Linux Clang 23.1.1 | Recycling | 1650.0 | 1.26x |
+| Linux Clang 23.1.1 | mimalloc | 2203.0 | 0.94x |
+| Linux Clang 23.1.1 | `std::allocator` | 2075.0 | - |
 
 ([P0054R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2015/p0054r0.html) established `operator new` as the frame allocation hook; [P2006R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p2006r0.pdf) and [P4095R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4095r1.pdf) compare frame and basis-operation lifetimes against [P1525R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1525r0.pdf).)
 
@@ -268,27 +271,30 @@ class counting_scope
         counting_scope* scope_;
         std::pmr::memory_resource* mr_;
         Ex ex_;
-        std::optional<Task> task_;
+        Task task_;
 
         branch(counting_scope* s, std::pmr::memory_resource* mr, Ex ex, Task t)
             : scope_(s), mr_(mr), ex_(std::move(ex)), task_(std::move(t)) {}
 
         void start()
         {
+            Ex local_ex = ex_;
             executor_ref ex_ref(ex_);
             auto root_h = this->bind_chain(
                 ex_ref, scope_->stop_.get_token(), mr_);
-            auto task_h = task_->handle();
+            auto task_h = task_.handle();
             task_h.promise().set_continuation(root_h);
             task_h.promise().set_environment(&this->env_);
             coro_chain c = this->env_.park(task_h);
             try {
-                ex_ref.post(std::move(c));
+                local_ex.post(std::move(c));
             } catch (...) {
                 auto* s = scope_;
                 auto* mr = mr_;
-                std::ignore = c.release_handle();
-                task_.reset();
+                std::ignore = c.release();
+                {
+                    Task dead(std::move(task_));
+                }
                 std::pmr::polymorphic_allocator<>(mr).delete_object(this);
                 s->count_.fetch_sub(1, std::memory_order_relaxed);
                 throw;
@@ -297,14 +303,17 @@ class counting_scope
 
         void on_resume() noexcept
         {
-            if (auto e = task_->handle().promise().exception())
+            if (auto e = task_.handle().promise().exception())
                 scope_->on_exception(e);
             finish(false);
         }
 
         void on_abandon() noexcept
         {
-            task_.reset(); // unwinds c -> b -> a while chain_ and env_ are live
+            {
+                // unwinds c -> b -> a while chain_ and env_ are live
+                Task dead(std::move(task_));
+            }
             finish(true);
         }
 
@@ -371,6 +380,7 @@ public:
             std::coroutine_handle<> await_suspend(
                 std::coroutine_handle<> h, await_context const* env) noexcept
             {
+                assert(env);
                 s_->joiner_ = env->park(h);
                 if (s_->count_.fetch_sub(1, std::memory_order_acq_rel) == 1)
                 {
@@ -399,8 +409,8 @@ This design relies directly on the `work` and `chain` primitives:
 
 - **Zero trampoline coroutine frames:** `branch` derives from `root_work_base<branch<Ex, Task>>` and stores `Ex` by value so `ex_ref` stays valid across deferred `post`. Calling `bind_chain` obtains `root_h` from `frame_cb::handle()` and passes it directly as the task's continuation, while `branch` allocates from the thread-local `frame_allocator`.
 - **Automatic stop propagation:** Every branch receives `stop_.get_token()` in `await_context`. The first unhandled exception stores `ep_` and calls `stop_.request_stop()` to cancel sibling branches.
-- **Abandonment safety:** If an executor shuts down while a branch is suspended, `~work_item()` calls `branch::on_abandon()`, which resets `task_` (unwinding `c -> b -> a` innermost-first while `chain_` and `env_` are live) and sets `lost_ = true`. When the last branch finishes, `j.reset()` unwinds the coroutine awaiting `scope.join()` from its root.
-- **Race-free accounting:** `count_` starts at `1` for `join()`, `spawned_` records committed work, and `join()` parks `joiner_` before its `acq_rel` decrement. Unused scopes destroy cleanly, throwing `ex_ref.post` cleans up `branch` and rolls back `count_`, and destroying a scope after `spawn()` without awaiting `join()` calls `std::terminate()` even if all branches have already finished.
+- **Abandonment safety:** If an executor shuts down while a branch is suspended, `~work_item()` calls `branch::on_abandon()`, which destroys `task_` (unwinding `c -> b -> a` innermost-first while `chain_` and `env_` are live) and sets `lost_ = true`. When the last branch finishes, `j.reset()` unwinds the coroutine awaiting `scope.join()` from its root.
+- **Race-free accounting:** `count_` starts at `1` for `join()`, `spawned_` records committed work, `local_ex.post` avoids reading `branch` after publishing `c`, and `join()` parks `joiner_` before its `acq_rel` decrement. Unused scopes destroy cleanly, throwing `local_ex.post` cleans up `branch` and rolls back `count_`, and destroying a scope after `spawn()` without awaiting `join()` calls `std::terminate()` even if all branches have already finished.
 
 ## 8. Frame Allocator Propagation
 
@@ -638,11 +648,16 @@ struct any_read_stream::vtable
 Framework authors (Section 3.2) can inherit [`context_awaitable_promise_base`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/context_awaitable_promise_base.hpp#L116) to implement _ContextRunnable_ promise types:
 
 ```cpp
+namespace detail {
+
 inline constexpr std::size_t frame_alignment =
-    static_cast<std::size_t>(__STDCPP_DEFAULT_NEW_ALIGNMENT__) >
-        alignof(std::max_align_t)
-    ? static_cast<std::size_t>(__STDCPP_DEFAULT_NEW_ALIGNMENT__)
-    : alignof(std::max_align_t);
+#ifdef __STDCPP_DEFAULT_NEW_ALIGNMENT__
+    __STDCPP_DEFAULT_NEW_ALIGNMENT__ > alignof(std::max_align_t)
+        ? __STDCPP_DEFAULT_NEW_ALIGNMENT__
+        : alignof(std::max_align_t);
+#else
+    alignof(std::max_align_t);
+#endif
 
 template<ContextAwaitable A, class P>
 struct context_awaiter
@@ -665,6 +680,8 @@ struct context_awaiter
     }
 };
 
+} // namespace detail
+
 template<typename Derived>
 class context_awaitable_promise_base
 {
@@ -674,11 +691,14 @@ class context_awaitable_promise_base
 public:
     static void* operator new(std::size_t size)
     {
+        if (size > (std::numeric_limits<std::size_t>::max)() -
+                sizeof(std::pmr::memory_resource*))
+            throw std::bad_alloc();
         auto* mr = get_current_frame_allocator();
         if (!mr)
             mr = std::pmr::get_default_resource();
         auto total = size + sizeof(std::pmr::memory_resource*);
-        void* raw = mr->allocate(total, frame_alignment);
+        void* raw = mr->allocate(total, detail::frame_alignment);
         std::memcpy(static_cast<char*>(raw) + size, &mr, sizeof(mr));
         return raw;
     }
@@ -690,7 +710,7 @@ public:
         std::pmr::memory_resource* mr;
         std::memcpy(&mr, static_cast<char*>(ptr) + size, sizeof(mr));
         auto total = size + sizeof(std::pmr::memory_resource*);
-        mr->deallocate(ptr, total, frame_alignment);
+        mr->deallocate(ptr, total, detail::frame_alignment);
     }
 
     void set_continuation(std::coroutine_handle<> cont) noexcept
@@ -704,13 +724,18 @@ public:
     }
 
     void set_environment(await_context const* env) noexcept { env_ = env; }
-    await_context const* environment() const noexcept { return env_; }
+
+    await_context const* environment() const noexcept
+    {
+        assert(env_);
+        return env_;
+    }
 
     template<typename A>
     decltype(auto) transform_awaitable(A&& a)
     {
         if constexpr (ContextAwaitable<std::decay_t<A>>)
-            return context_awaiter<
+            return detail::context_awaiter<
                 std::decay_t<A>, context_awaitable_promise_base>{
                     std::forward<A>(a), this};
         else
@@ -723,6 +748,7 @@ public:
         using Tag = std::decay_t<T>;
         if constexpr (std::is_same_v<Tag, this_coro::environment_tag>)
         {
+            assert(env_);
             struct awaiter
             {
                 await_context const* env_;
