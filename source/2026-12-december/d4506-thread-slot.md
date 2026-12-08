@@ -30,7 +30,7 @@ This section reviews why coroutine frame allocation requires out-of-band state, 
 
 When a C++20 coroutine is called, the compiler invokes `promise_type::operator new` inside the ramp function before constructing `promise_type`, before running `initial_suspend`, and before returning the task object to the caller's `await_transform`. [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) enumerates every C++20 customization point and shows that only two runtime channels reach `operator new`: placing `std::allocator_arg_t` into every coroutine parameter list, or reading per-thread state.
 
-The _ContextAwaitable_ protocol in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) and [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) chooses per-thread state so coroutine signatures stay focused on domain parameters, separate compilation, and virtual or type-erased interfaces. In Boost.Capy, [`frame_allocator.hpp`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/frame_allocator.hpp#L117) and [`frame_alloc_mixin.hpp`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/frame_alloc_mixin.hpp#L90) use that per-thread state in a narrow pattern:
+The _ContextAwaitable_ protocol in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) and [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) chooses per-thread state so coroutine signatures stay focused on domain parameters, separate compilation, and virtual or type-erased interfaces. That protocol ships on C++20 compilers today using `thread_local` and `safe_resume`; `std::thread_slot` is an additive C++29 refinement that removes the underlying `thread_local` workarounds while keeping coroutine frame layout and function signatures unchanged. In Boost.Capy, [`frame_allocator.hpp`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/frame_allocator.hpp#L117) and [`frame_alloc_mixin.hpp`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/frame_alloc_mixin.hpp#L90) use per-thread state in a narrow pattern:
 
 ```cpp
 // Launcher or resuming coroutine establishes the resource on this thread:
@@ -58,8 +58,8 @@ Three properties bound what Capy needs from the language:
 
 Implementing that narrow bridge with C++ `thread_local` exposes six mismatches:
 
-1. **Windows DLL and hidden-visibility shared-library duplication:** On Windows PE/COFF, each `.exe` and `.dll` allocates its own implicit `.tls` section. On ELF and Mach-O builds compiled with `-fvisibility=hidden -fvisibility-inlines-hidden`, weak inline `thread_local` variables become hidden per shared object. A launcher in one shared library and a coroutine in another then touch distinct slots. Capy works around this under `BOOST_CAPY_DYN_LINK` by moving the `thread_local` into [`src/ex/frame_allocator.cpp`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/src/ex/frame_allocator.cpp#L20), which forces a compiled library target and turns a one-instruction read into a cross-module function call.
-2. **Coroutine thread-migration address caching:** A `thread_local` variable is an addressable C++ object whose address is invariant within an ordinary function. When an inline accessor is called on both sides of a `co_await`, MSVC, GCC, and Clang prior to version 16 can compute `&mr` before suspension, spill that raw address into the coroutine frame, and dereference the first thread's TLS memory after the coroutine resumes on a second thread. Capy applies `BOOST_CAPY_NOINLINE` in [`frame_allocator.hpp`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/frame_allocator.hpp#L62-L66) to block this optimization.
+1. **Windows DLL and hidden-visibility shared-library duplication:** On Windows PE/COFF, each `.exe` and `.dll` allocates its own implicit `.tls` section. On ELF and Mach-O builds compiled with `-fvisibility=hidden` (whereas `-fvisibility-inlines-hidden` only affects inline functions per `useInlineVisibilityHidden` in [`clang/lib/AST/Decl.cpp`](https://github.com/llvm/llvm-project/blob/main/clang/lib/AST/Decl.cpp)), weak inline `thread_local` variables become hidden per shared object. A launcher in one shared library and a coroutine in another then touch distinct slots. Capy works around this under `BOOST_CAPY_DYN_LINK` by moving the `thread_local` into [`src/ex/frame_allocator.cpp`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/src/ex/frame_allocator.cpp#L20), which forces a compiled library target and turns a one-instruction read into a cross-module function call.
+2. **Coroutine thread-migration address caching:** Because a `thread_local` variable is an addressable C++ object, compilers have repeatedly spilled or cached Thread A's TLS address across `co_await` and dereferenced it after resuming on Thread B. Clang prior to version 16 lowered `thread_local` to a constant `GlobalVariable` ([`llvm/llvm-project#47179`](https://github.com/llvm/llvm-project/issues/47179)), and Clang 16 through 18 still hoisted `@llvm.threadlocal.address` out of `co_await` loops in `LICM` ([`#63022`](https://github.com/llvm/llvm-project/issues/63022)) and `LoopRotate` ([`#81937`](https://github.com/llvm/llvm-project/pull/81937)). GCC (`flatten_await_stmt` in [`gcc/cp/coroutines.cc`](https://github.com/gcc-mirror/gcc/blob/master/gcc/cp/coroutines.cc)) and MSVC spill `&mr` into the coroutine frame whenever an lvalue-reference temporary from `T&` spans `co_await`, and legacy MSVC `c2.dll` cached `_tls_array` unless compiled with [`/GT`](https://learn.microsoft.com/en-us/cpp/build/reference/gt-support-fiber-safe-thread-local-storage). Capy applies `BOOST_CAPY_NOINLINE` in [`frame_allocator.hpp`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/frame_allocator.hpp#L62-L66) to block inline caching.
 3. **Dynamic initialization guards and destructor hooks:** General `thread_local` supports user constructors and `__cxa_thread_atexit` destructors, pulling in `_ZTW` wrapper symbols, guard checks, and general dynamic TLS models where a constant-zero pointer word suffices.
 4. **Unscoped, leaky writes across resumes and teardowns:** `set_current_frame_allocator` mutates global per-thread state until another call overwrites it:
    - Resuming a raw `std::coroutine_handle<>` directly instead of calling `safe_resume(h)` (for example in non-coroutine [`root_work_base`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/root_promise_base.hpp#L244) bridges) leaves the coroutine's allocator pointer in the caller thread's TLS after `resume()` returns.
@@ -122,11 +122,21 @@ public:
 } // namespace std
 ```
 
-### 2.1 Type-Keyed Isolation and Value-Only Reads
+### 2.1 Type-Keyed Isolation, Shared PMR Tag, and Value-Only Reads
 
 Each instantiation `std::thread_slot<Tag, T>` names one process-wide per-thread word keyed by the type `Tag`:
 
-- **Private incomplete tags:** `Tag` may be an incomplete type declared inside a library's private namespace (`struct frame_alloc_tag;`). Distinct `Tag` types map to distinct slots across the entire process, so independent libraries never collide during nested calls.
+- **Private incomplete tags and shared `<memory_resource>` tag:** `Tag` may be an incomplete type declared inside a library's private namespace (`struct frame_alloc_tag;`) so unrelated facilities keep separate slots. For cross-library PMR coroutine interoperability, hosted `<memory_resource>` can additionally provide one shared tag and alias:
+
+```cpp
+namespace std::pmr {
+struct frame_allocator_slot_tag {};
+using frame_allocator_slot =
+    thread_slot<frame_allocator_slot_tag, memory_resource*>;
+} // namespace std::pmr
+```
+
+  Independent coroutine libraries that adopt `std::pmr::frame_allocator_slot` propagate one caller-selected pool across library boundaries automatically, while libraries with custom allocator types keep private tags.
 - **Word-sized trivial representation:** `T` is a pointer or pointer-sized integer (`void*`, `U*`, `std::uintptr_t`, or `std::intptr_t`) matching `sizeof(void*)` and `alignof(void*)`. On every thread, the slot starts zero-initialized (`nullptr` or `0`) and stays valid through thread exit as raw zero-initialized storage.
 - **Value-only access:** `get()` returns `T` by value rather than `T&` or `T*`, preventing callers or optimizers from taking the address of a thread's slot. Public unscoped `set(T)` is omitted so every modification is paired with restoration.
 
@@ -210,126 +220,139 @@ This section specifies how `std::thread_slot<Tag, T>` and `promise_type::bind_th
 
 | Target Format | Per-Tag Symbol / Metadata | Cross-Library Coalescing | Steady-State `get()` Cost |
 |---|---|---|---|
-| ELF (Linux, BSD) | Weak `.tbss` word, forced `STV_DEFAULT` | `ld.so` merges weak TLS symbols onto one `(mod, offset)` | 1-2 loads (`local-exec` / `initial-exec`) or 3-insn TLSDESC |
-| Mach-O (macOS, iOS) | `N_WEAK_DEF \| N_EXT` `tlv_descriptor` in `__thread_vars` | `dyld` coalesces weak descriptors onto one key + offset | 3-4 insns via `_tlv_get_addr` (`tpidrro_el0` / `%gs`) |
-| PE/COFF (Windows) | `.CRT$XCU` tag registration + cached `uint32_t` index | Shared CRT interns mangled `Tag` name to one dense index | 2-3 loads via `TEB->TlsSlots[K]` (`gs:[0x1480 + 8*K]`) |
+| ELF (Linux, BSD) | COMDAT `.tbss.<sym>`, forced `STV_DEFAULT`, `STT_TLS` | `ld.so` merges weak/unique TLS symbols onto one `(mod, offset)` | 1-2 loads (`local-exec` / `initial-exec`) or 5-9 insns (`TLSDESC`) |
+| Mach-O (macOS, iOS) | `N_WEAK_DEF \| N_EXT` `tlv_descriptor` in `__thread_vars` | `dyld` coalesces weak descriptors onto one key + offset | 12-13 insns via `_tlv_get_addr` (`tpidrro_el0` / `%gs`) |
+| PE/COFF (Windows) | `.CRT$XCC` tag registration + COMDAT `uint64_t` `(idx, teb_off)` | Runtime interns mangled `Tag` name to 1-based index | 2 loads (cold thread) or 4 loads via `TEB->TlsSlots[K]` |
 
 ### 3.1 ELF Targets (Linux, FreeBSD, NetBSD)
 
-For each instantiated `std::thread_slot<Tag, T>`, the compiler emits an 8-byte (or 4-byte on ILP32) zero-initialized TLS symbol `__cxx_tslot_<mangled_Tag>` in a COMDAT `.tbss` section (`SHT_NOBITS`, flags `SHF_TLS | SHF_WRITE | SHF_ALLOC`, binding `STB_WEAK`, visibility `STV_DEFAULT`).
+Following Ulrich Drepper's [*ELF Handling For Thread-Local Storage*](https://akkadia.org/drepper/tls.pdf), for each instantiated `std::thread_slot<Tag, T>` the compiler emits an 8-byte (or 4-byte on ILP32) zero-initialized `STT_TLS` symbol `__cxx_tslot_<mangled_Tag>` in a COMDAT `.tbss.__cxx_tslot_<mangled_Tag>` section (`SHT_NOBITS`, flags `SHF_TLS | SHF_WRITE | SHF_ALLOC | SHF_GROUP`, binding `STB_WEAK`, visibility `STV_DEFAULT`).
 
 Two deviations from ordinary C++ `thread_local` lowering remove dynamic-library splitting and guard overhead:
 
-1. **Forced `STV_DEFAULT` visibility:** Under `-fvisibility=hidden` or `-fvisibility-inlines-hidden`, ordinary inline `thread_local` variables receive `STV_HIDDEN`, giving each `.so` its own private slot. Forcing `STV_DEFAULT` on `__cxx_tslot_<mangled_Tag>` causes `ld.so` to resolve relocations across the main executable and all loaded shared objects to one process-wide `(module_id, tpoff)` pair, while keeping all user classes and functions hidden.
-2. **Direct `.tbss` access:** Because `T` is constant-zero initialized and trivially destructible, the compiler references the `.tbss` symbol directly instead of generating an Itanium C++ ABI `_ZTW` wrapper, guard variable, or `__cxa_thread_atexit` registration.
+1. **Forced `STV_DEFAULT` visibility and `RTLD_LOCAL` scope:** Under `-fvisibility=hidden`, ordinary inline `thread_local` variables receive `STV_HIDDEN`, giving each `.so` its own private slot. Forcing `STV_DEFAULT` on `__cxx_tslot_<mangled_Tag>` causes `ld.so` to resolve relocations across the main executable, `DT_NEEDED` libraries, and `RTLD_GLOBAL` modules to one `(module_id, tpoff)` pair while leaving user classes and functions hidden. If a `Tag` is instantiated exclusively inside isolated `dlopen(..., RTLD_LOCAL)` plugins, `STB_WEAK` stays local to each plugin; emitting `STB_GNU_UNIQUE` on glibc Linux (`do_lookup_unique` in [`elf/dl-lookup.c`](https://github.com/bminor/glibc/blob/master/elf/dl-lookup.c)) coalesces across `RTLD_LOCAL` scopes as well, at the cost of `ELFOSABI_GNU` and `DF_1_NODELETE` module pinning.
+2. **Direct `.tbss` access:** Under the [Itanium C++ ABI](https://itanium-cxx-abi.github.io/cxx-abi/abi.html), constant-zero initialization and trivial destruction across all translation units let the compiler reference `__cxx_tslot_<mangled_Tag>` directly instead of generating a `_ZTW` wrapper, guard variable, or `__cxa_thread_atexit` registration.
 
-On x86-64, `get()` compiles to one segment-relative load in `local-exec` executables and two loads in `initial-exec` builds:
+Because an `STB_WEAK` COMDAT definition inside an executable remains `dso_local`, `get()` on x86-64 compiles to one segment-relative load in executables (`local-exec`) and two loads in `initial-exec` builds:
 
 ```asm
-mov rax, qword ptr [rip + __cxx_tslot_Tag@GOTTPOFF] ; load TP offset from GOT
-mov rax, qword ptr fs:[rax]                         ; 1 load in local-exec
+; local-exec (executable with COMDAT definition, dso_local): 1 load
+mov rax, qword ptr fs:[__cxx_tslot_Tag@TPOFF]
+
+; initial-exec (-ftls-model=initial-exec): 2 loads
+mov rax, qword ptr [rip + __cxx_tslot_Tag@GOTTPOFF]
+mov rax, qword ptr fs:[rax]
 ```
 
-On AArch64, `initial-exec` reads `tpidr_el0` and loads `[x8, x9]`. In position-independent shared libraries (`-fPIC`) built for `dlopen`, modern toolchains use GNU2 / ARM64 TLSDESC (`R_X86_64_TLSDESC` / `R_AARCH64_TLSDESC`), whose descriptor resolver executes an inline 3-instruction fast path whenever the dynamic linker places `.tbss` in static TLS surplus.
+On AArch64, `local-exec` executes 3 instructions (`mrs x8, tpidr_el0`, `add`, `ldr`) and `initial-exec` executes 4 instructions. For `-fPIC` shared libraries, AArch64 defaults to TLSDESC (`R_AARCH64_TLSDESC`, 8 to 9 instructions across an indirect `blr` to `_dl_tlsdesc_return`), and x86-64 uses GNU2 TLSDESC (`R_X86_64_TLSDESC`, 5 to 6 instructions via `_dl_tlsdesc_return` in [`dl-tlsdesc.S`](https://github.com/bminor/glibc/blob/master/sysdeps/x86_64/dl-tlsdesc.S), supported on Linux and on FreeBSD amd64 since commit [`76f5fccc5fbd`](https://cgit.freebsd.org/src/commit/?id=76f5fccc5fbdf2a7b42f1e4aa71fe625be32fa13)) when `-mtls-dialect=gnu2` is enabled; default x86-64 Clang builds and NetBSD amd64 call `__tls_get_addr`. When a `dlopen`ed object's `PT_TLS` segment exceeds glibc's 512-byte `optional_static_tls` budget in [`elf/dl-tls.c`](https://github.com/bminor/glibc/blob/master/elf/dl-tls.c), TLSDESC falls back to `_dl_tlsdesc_dynamic` and allocates that module's TLS block on first per-thread access.
 
 ### 3.2 Mach-O Targets (macOS, iOS)
 
-Mach-O represents each thread-local variable with a 3-word `tlv_descriptor` (`{ void* (*thunk)(tlv_descriptor*), unsigned long key, unsigned long offset }`) in `__DATA,__thread_vars` backed by zero-filled storage in `__DATA,__thread_bss`.
+In XNU [`mach-o/loader.h`](https://github.com/apple-oss-distributions/xnu/blob/main/EXTERNAL_HEADERS/mach-o/loader.h) (`S_THREAD_LOCAL_VARIABLES`), Mach-O represents each thread-local variable with a 3-word `tlv_descriptor` (`{ void* (*thunk)(tlv_descriptor*), unsigned long key, unsigned long offset }`) in `__DATA,__thread_vars` backed by zero-filled storage in `__DATA,__thread_bss`.
 
-Under `-fvisibility=hidden -fvisibility-inlines-hidden`, ordinary inline `thread_local` descriptors are marked `N_PEXT` (private external), splitting slots across `.dylib` boundaries. For `std::thread_slot<Tag, T>`, the compiler emits the `__thread_vars` descriptor as weak external (`N_WEAK_DEF | N_EXT`, default visibility) directly over `__thread_bss`.
+Under `-fvisibility=hidden`, ordinary inline `thread_local` descriptors are marked `N_PEXT` (private external), splitting slots across `.dylib` boundaries. For `std::thread_slot<Tag, T>`, the compiler emits the `__thread_vars` descriptor as weak external (`N_WEAK_DEF | N_EXT`, default visibility) directly over `__thread_bss`.
 
-At load time, `dyld` coalesces all `N_WEAK_DEF` descriptors for `Tag` across the executable and loaded `.dylib` images onto one canonical descriptor. After the first call runs `_tlv_bootstrap`, `thunk` points to `_tlv_get_addr`, which reads the per-thread vector from `tpidrro_el0` on arm64 (or `%gs` on x86-64) and indexes `key` and `offset` in three to four register-and-memory instructions.
+At image load time, `dyld` coalesces all `N_WEAK_DEF` descriptors for `Tag` across the executable, linked `.dylib`s, and default `RTLD_GLOBAL` `dlopen` images onto one canonical descriptor (explicit `dlopen(..., RTLD_LOCAL)` isolates plugins if no global image defines `Tag`) and eagerly rewrites `thunk` to `&_tlv_get_addr` (`TLV_Thunkv2` in [`ThreadLocalVariables.cpp`](https://github.com/apple-oss-distributions/dyld/blob/main/libdyld/ThreadLocalVariables.cpp)). Because weak definitions disable `ld64`'s local `TLVPLoadNowLea` relaxation in [`tlvp.cpp`](https://github.com/apple-oss-distributions/ld64/blob/main/src/ld/passes/tlvp.cpp), `get()` loads the coalesced `tlv_descriptor*` from `__DATA_CONST,__got` (or `__DATA,__thread_ptrs`) and makes a register-preserving indirect call to `_tlv_get_addr` in [`threadLocalHelpers.s`](https://github.com/apple-oss-distributions/dyld/blob/main/libdyld/threadLocalHelpers.s), executing 13 instructions via `tpidrro_el0` on arm64 and 12 instructions via `%gs` on x86-64. On a thread's first access to any TLV in the winning image, `_tlv_get_addr` allocates that image's TLV template once via `calloc` or `malloc`, and each `.dylib` containing `__thread_vars` consumes one `pthread_key_t` out of Darwin's 512-key `PTHREAD_KEYS_MAX` table at load time.
 
 ### 3.3 Windows PE/COFF Targets (x64, ARM64, x86)
 
-Implicit PE/COFF TLS (`__declspec(thread)` / `.tls`) cannot coalesce header-only templates across DLLs. The Windows loader assigns a distinct `_tls_index` to each `.exe` and `.dll` and resolves `gs:[58h]` (`ThreadLocalStoragePointer` on x64, `[x18 + 58h]` on ARM64) per module. Two DLLs instantiating the same inline `thread_local` therefore index separate module arrays unless one DLL exports an owner function and every consumer DLL links against it.
+Implicit PE/COFF TLS (`__declspec(thread)` / `.tls`) cannot coalesce header-only templates across DLLs. MSVC rejects `dllimport` and `dllexport` on thread-local variables ([Compiler Error C2492](https://learn.microsoft.com/en-us/cpp/error-messages/compiler-errors-1/compiler-error-c2492)), and the Windows loader assigns a distinct `_tls_index` to each `.exe` and `.dll`, resolving `ThreadLocalStoragePointer` (`gs:[0x58]` on x64, `[x18 + 0x58]` on ARM64 and ARM64EC per the [ARM64 Windows ABI conventions](https://learn.microsoft.com/en-us/cpp/build/arm64-windows-abi-conventions), and `fs:[0x2C]` on x86) per module. Two DLLs instantiating the same inline `thread_local` therefore index separate module arrays unless one DLL exports an accessor function and every consumer links against it.
 
-To support header-only `std::thread_slot<Tag, T>` across `.exe`, `.dll`, and `LoadLibrary` boundaries using a single OS slot, the C++ runtime (`vcruntime` or equivalent shared runtime) multiplexes all `Tag` types through one CRT-owned TEB slot `K < 64`:
+To support header-only `std::thread_slot<Tag, T>` across `.exe`, `.dll`, and `LoadLibrary` boundaries using a single OS slot, a shared runtime DLL (`vcruntime` or an ABI-compatible STL satellite DLL such as `msvcp140_thread_slot.dll`, following `msvcp140_atomic_wait.dll` in [`microsoft/STL`](https://github.com/microsoft/STL/blob/main/stl/CMakeLists.txt)) multiplexes all `Tag` types through one `TlsAlloc` index `K`:
 
-1. **One process-wide TEB slot:** At CRT startup, the runtime reserves one FLS/TLS slot `K` (`K < 64`) and registers one `FlsAlloc` cleanup callback for the entire process. On Windows x64, `TEB->TlsSlots[K]` sits at a fixed offset `gs:[0x1480 + 8*K]` (`[x18 + 0x1480 + 8*K]` on ARM64) and stores a pointer to the current thread's `uintptr_t*` slot slab (initially `nullptr`). Element `0` of an allocated slab holds the slab length `cap`; element `idx + 1` holds the word for index `idx`.
-2. **Load-time tag interning (`.CRT$XCU`):** Each PE image referencing `std::thread_slot<Tag, T>` emits a module-local `uint32_t __tslot_idx_<Tag>` in `.bss` and a `.CRT$XCU` initializer stub:
+1. **One process-wide `TlsAlloc` slot and `DLL_THREAD_DETACH` cleanup:** At runtime startup, the shared runtime calls `TlsAlloc()` once to reserve one OS-thread slot `K` (`0 <= K < 1088`) storing the current thread's `uintptr_t*` slot slab (initially `nullptr`), allocated from the OS process heap via `HeapAlloc(GetProcessHeap(), HEAP_ZERO_MEMORY, ...)`. Element `0` of an allocated slab holds `max_idx` (the highest valid 1-based index in that slab); element `idx` (`idx >= 1`) holds the word for `idx`. When `K < 64` (the normal case when the runtime loads near startup), `TEB->TlsSlots[K]` sits at byte offset `teb_off = 0x1480 + 8 * K` on x64 and ARM64 (`0xE10 + 4 * K` on x86). When a thread exits, the runtime's `DllMain(DLL_THREAD_DETACH)` frees any non-null slab via `HeapFree(GetProcessHeap(), 0, slab)`. Pairing `TlsAlloc` with `DLL_THREAD_DETACH` rather than `FlsAlloc` (`TEB->FlsData` at `0x17C8`) keeps reads to a direct TEB load, keeps runtime DLLs free of static `.tls` sections ([`microsoft/STL#823`](https://github.com/microsoft/STL/issues/823)) so `DisableThreadLibraryCalls` keeps working, and binds slab lifetime to the OS thread rather than Win32 `DeleteFiber` events.
+2. **Compiler-phase tag interning (`.CRT$XCC`) with 1-based lazy sentinel:** Following MSVC's [CRT Initialization](https://learn.microsoft.com/en-us/cpp/c-runtime-library/crt-initialization) ordering, for each referenced `Tag` the compiler emits a non-exported `IMAGE_COMDAT_SELECT_ANY` descriptor `__tslot_desc_<mangled_Tag>` zero-initialized in `.bss`, paired with an `IMAGE_COMDAT_SELECT_ASSOCIATIVE` initializer pointer in `.CRT$XCC` ([`microsoft/STL#2311`](https://github.com/microsoft/STL/issues/2311)). Because `.CRT$XCC` executes before `.CRT$XCL` library initializers and `.CRT$XCU` user constructors, the descriptor is initialized before user global constructors run, coalesces across `.obj` files in the PE image, and is dead-stripped by `/OPT:REF` when HALO removes all references to `__tslot_desc_<mangled_Tag>`:
 
 ```cpp
-// Emitted once per (PE module, Tag) in .CRT$XCU.
-static uint32_t __tslot_idx_Tag;
+// Coalesced once per (PE image, Tag) via COMDAT and associative .CRT$XCC.
+// High 32 bits: 1-based idx (0 means unregistered).
+// Low 32 bits:  teb_off = 0x1480 + 8 * K when K < 64, else 0.
+uint64_t __tslot_desc_Tag = 0;
 
 static void __cdecl __init_tslot_Tag() noexcept
 {
-    __tslot_idx_Tag = __cxx_thread_slot_register("?AUframe_alloc_tag@...");
+    __cxx_thread_slot_register(&__tslot_desc_Tag, "?AUframe_alloc_tag@...");
 }
 ```
 
-   `__cxx_thread_slot_register` interns the mangled `Tag` string in a process-wide hash table inside the shared CRT and returns a dense zero-based integer (`0, 1, 2, ...`). Every `.exe` and `.dll` naming `Tag` receives the identical `uint32_t` index at module load time before `main()` or after `LoadLibrary` runs `.CRT$XCU` initializers.
-3. **Inline `get()` and `set()` sequence:** Using the cached index, `get()` executes inline in every DLL:
+   `__cxx_thread_slot_register` copies the mangled `Tag` string onto `GetProcessHeap()` (so `FreeLibrary` leaves valid keys in the table), interns it in a process-wide hash table, assigns a dense 1-based index (`1, 2, ...`), and atomically stores `(uint64_t(idx) << 32) | teb_off` (with `teb_off = 0` when `K >= 64` or under Application Verifier). On 32-bit x86, the descriptor packs `(idx << 12) | teb_off` into a 32-bit word (`teb_off = 0xE10 + 4 * K` when `K < 64` and `idx < 2^20`, else `0`).
+3. **Inline `get()` and `set()` sequence:** Using the packed descriptor, `get()` executes inline in every DLL across x64 (`gs:[teb_off]`) and ARM64 (`[x18 + teb_off]`):
 
 ```cpp
 // Equivalent inline lowering of thread_slot<Tag, void*>::get() on Win64.
-uintptr_t const* slab =
-    reinterpret_cast<uintptr_t const*>(__readgsqword(0x1480 + 8 * K));
-uint32_t const idx = __tslot_idx_Tag;
-if (!slab || idx >= slab[0])
+uint64_t const desc = __iso_volatile_load64(
+    reinterpret_cast<__int64 const*>(&__tslot_desc_Tag));
+uint32_t const teb_off = static_cast<uint32_t>(desc);
+if (teb_off == 0) [[unlikely]]
+    return __cxx_thread_slot_get_slow(
+        &__tslot_desc_Tag, "?AUframe_alloc_tag@...");
+
+#if defined(_M_ARM64) || defined(_M_ARM64EC)
+auto const* slab =
+    *reinterpret_cast<uintptr_t const* const*>(__getReg(18) + teb_off);
+#else
+auto const* slab =
+    reinterpret_cast<uintptr_t const*>(__readgsqword(teb_off));
+#endif
+
+uint32_t const idx = static_cast<uint32_t>(desc >> 32);
+if (!slab || idx > slab[0])
     return nullptr;
-return reinterpret_cast<void*>(slab[idx + 1]);
+return reinterpret_cast<void*>(slab[idx]);
 ```
 
-   Threads whose slots remain at their initial `nullptr` value observe `slab == nullptr` and return `nullptr` directly. On `set(val)`, writing `0` when `slab == nullptr` is a no-op; the first non-zero write on a thread (or an `idx >= slab[0]` write after a late `LoadLibrary`) calls cold helper `__cxx_thread_slot_grow(idx)` to allocate or double the zero-initialized slab, and every subsequent read and write is a direct indexed memory access `slab[idx + 1]`. When the thread exits, the CRT's single `FlsAlloc` callback frees `slab`.
-4. **Bounded OS resource usage:** Win32 limits a process to 1,088 `TlsAlloc` indices and 4,096 `FlsAlloc` indices. Storing all `Tag` words in one CRT-managed slab consumes one OS slot for the entire process for any number of libraries instantiating `std::thread_slot`.
+   The single `teb_off == 0` branch handles pre-`.CRT$XCC` calls (such as `.CRT$XL*` TLS callbacks or `.CRT$XIC` C initializers, lazily registering `Tag` without aliasing slot `1`), `TEB->TlsExpansionSlots` (`64 <= K < 1088` on late `LoadLibrary`), and Application Verifier via [`TlsGetValue2`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-tlsgetvalue2) (Windows 11 24H2+) or `TlsGetValue` with `TEB->LastErrorValue` preserved. Threads whose slots remain at `nullptr` observe `slab == nullptr` in two loads; active threads read `slab[idx]` in four loads. On `set(val)`, writing `0` when `slab == nullptr` is a no-op; the first non-zero write (or `idx > slab[0]`) calls `__cxx_thread_slot_set_slow` to allocate or double the zeroed `GetProcessHeap()` slab, and subsequent reads and writes index `slab[idx]` directly.
+4. **Bounded OS resource usage:** Win32 limits a process to 1,088 `TlsAlloc` indices (`64` in `TEB->TlsSlots` plus `1,024` in `TEB->TlsExpansionSlots`) and 4,080 `FlsAlloc` indices (`FLS_MAXIMUM_AVAILABLE` since Windows 10 19H1; `128` on earlier releases). Multiplexing all `Tag` words through one runtime-managed slab consumes a single `TlsAlloc` index for the entire process for any number of libraries instantiating `std::thread_slot`.
 
 ### 3.4 Compiler IR Intrinsics and Suspension Barriers
 
-`thread_local` miscompiles across suspension points when the frontend lowers a TLS variable to an address expression (such as `@llvm.threadlocal.address`) before coroutine frame splitting (`CoroSplit`). Standard Common Subexpression Elimination (CSE) and Global Value Numbering (GVN) treat that address as invariant within the function, hoist it above `@llvm.coro.suspend`, spill the raw pointer into the coroutine frame, and dereference the old thread's TLS block after resumption on a new thread.
+Before Clang 16, Clang lowered `thread_local` variables directly to `llvm::Constant` `GlobalVariable` references ([`llvm/llvm-project#47179`](https://github.com/llvm/llvm-project/issues/47179)), allowing Common Subexpression Elimination (CSE) and coroutine frame layout to spill Thread A's TLS address across `@llvm.coro.suspend` and dereference it on Thread B. Clang 16 introduced [`@llvm.threadlocal.address`](https://llvm.org/docs/LangRef.html#llvm-threadlocal-address-intrinsic) marked `memory(none)` alongside `isPresplitCoroutine()` guards in `EarlyCSE` and `GVN`, yet `LICM` ([`#63022`](https://github.com/llvm/llvm-project/issues/63022)) and `LoopRotate` ([`#81937`](https://github.com/llvm/llvm-project/pull/81937)) still hoisted `@llvm.threadlocal.address` across `co_await` loops because `memory(none)` lacked a suspension-clobbered memory location.
 
-`std::thread_slot<Tag, T>` lowers instead to two **value-only** compiler intrinsics that survive intact until after `CoroSplit` and `CoroElide`:
+`std::thread_slot<Tag, T>` lowers instead to two **value-only** compiler intrinsics (`nounwind willreturn`, `memory(inaccessiblemem: read)` and `memory(inaccessiblemem: write)` under LLVM [`memory(...)`](https://llvm.org/docs/LangRef.html#function-attributes)) that remain intact until after `CoroSplit` and `CoroElide`:
 
 ```llvm
 %val = call ptr @llvm.cxx.thread_slot.get(metadata !"mangled_Tag")
 call void @llvm.cxx.thread_slot.set(metadata !"mangled_Tag", ptr %val)
 ```
 
-Because the IR exposes only by-value `get` and `set` intrinsics, every read and write operates directly on the abstract slot rather than on an addressable pointer. In the compiler's alias and effect model (`MemoryEffects` in LLVM, `ipa-reference` / `tree-ssa-alias` in GCC):
+Because the IR exposes only by-value `get` and `set` intrinsics, every read and write operates directly on the abstract slot rather than on an addressable pointer:
 
-- `thread_slot.get(Tag)` reads only abstract memory location `(InaccessibleMem: Tag)`.
-- `thread_slot.set(Tag, v)` writes only abstract memory location `(InaccessibleMem: Tag)`.
-- Distinct `Tag` metadata strings map to disjoint abstract locations and stay disjoint from heap memory, stack allocas, coroutine frames, and ordinary globals.
-- Every `@llvm.coro.suspend` intrinsic (and any call that may suspend the current fiber or coroutine) clobbers `(InaccessibleMem: *)`.
-
-Marking `@llvm.coro.suspend` as a clobber on `(InaccessibleMem: *)` forces every `get(Tag)` after a suspension point to reload from the resuming thread's hardware register while keeping `get()` inline.
+- **Out-of-the-box disjointness and suspension barriers:** In [`BasicAliasAnalysis.cpp`](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Analysis/BasicAliasAnalysis.cpp), LLVM strips `IRMemLocation::InaccessibleMem` when querying pointer-backed `MemoryLocation`s, so `get` and `set` report `NoModRef` against all heap allocations, stack `alloca`s, coroutine frames, and globals automatically. In `Intrinsics.td`, `@llvm.coro.suspend` defaults to `memory(readwrite)`, clobbering `inaccessiblemem` across every suspension point while keeping `get()` inline.
+- **15-line `Tag` alias rule:** Standard LLVM `MemoryEffects` groups all inaccessible-memory calls into one `InaccessibleMem` bucket. Compilers add a ~15-line check in `BasicAAResult::getModRefInfo(Call1, Call2)` comparing metadata operand `0` on `thread_slot` intrinsics so distinct `Tag` strings report `NoModRef` against one another.
 
 ### 3.5 Coroutine Slice Lowering, Symmetric Transfer, and Concurrent Destruction
 
-When `CoroSplit` splits a coroutine into its ramp, `Coro.resume(Frame*)`, and `Coro.destroy(Frame*)` functions, and `Promise` defines `bind_thread_slot()`, the compiler wraps `Coro.resume(Frame* f)` as follows:
+When [`CoroSplit.cpp`](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Transforms/Coroutines/CoroSplit.cpp) splits a coroutine into its ramp, `Coro.resume(Frame*)`, and `Coro.destroy(Frame*)` functions, and `Promise` defines `bind_thread_slot()`, `CoroSplit` wraps `Coro.resume(Frame* f)` as follows:
 
 ```cpp
-void Coro_resume(Frame* f) noexcept
+void Coro_resume(Frame* f)
 {
     void* __saved = __builtin_thread_slot_get<Tag>();
     void* __bound = f->promise.bind_thread_slot().value;
-    if (__saved != __bound)
-        __builtin_thread_slot_set<Tag>(__bound);
+    __builtin_thread_slot_set<Tag>(__bound);
 
     // Execute synchronous slice of coroutine body.
     // If await_ready() == true or await_suspend(h) == false, stay in slice.
-    // At suspension or final_suspend, obtain target handle `next`
-    // (std::noop_coroutine() on void/true suspend, or transfer target).
-
-    __builtin_thread_slot_set<Tag>(__saved);
-    return __coro_tailcall_resume(next); // Tail-jump via *(next->resume_fn)(next).
+    // Restore __saved at all three CoroSplit slice exits:
+    // 1. Fallthrough suspend exit: coro.end(false) -> ret void.
+    // 2. Symmetric transfer: before musttail call to next->resume_fn.
+    // 3. Unwind exit (unhandled_exception rethrow): coro.end(true).
 }
 ```
 
 Four low-level properties govern this lowering:
 
-1. **Stack-resident `__saved` avoids use-after-free on cross-thread completion:** Inside `await_suspend(h)`, an awaitable commonly posts `h` to another worker thread, which can immediately resume `h`, run the coroutine to completion, and free `*f` before `Coro_resume` on the first thread executes its epilogue. Storing `__saved` in a native CPU stack slot or callee-saved register of `Coro_resume` (rather than in `*f`) means the epilogue write `__builtin_thread_slot_set<Tag>(__saved)` accesses only the first thread's own CPU stack and thread slot, never `*f`.
-2. **Unconditional epilogue restore:** Even when `__saved == __bound` on entry, user code inside the slice might invoke a foreign callback; writing `__saved` unconditionally on exit guarantees the caller observes its exact pre-call slot value.
-3. **`O(1)`-stack symmetric transfer:** Restoring `__saved` happens immediately *before* the tail call `jmp *(next->resume_fn)(next)`. Across a symmetric-transfer chain `A -> B -> C -> noop_coroutine()` started from a thread whose initial slot is `S0`, `A` saves `S0`, installs `M_A`, restores `S0`, and tail-jumps to `B`; `B` saves `S0`, installs `M_B`, restores `S0`, and tail-jumps to `C`; `C` saves `S0`, installs `M_C`, restores `S0`, and returns to the caller. Native stack depth stays constant, `A`, `B`, and `C` can live in separately compiled libraries with unrelated promise types, and a raw `h.resume()` caller always gets `S0` back.
-4. **Lazy tasks, eager coroutines, and `Coro.destroy`:**
-   - When `initial_suspend()` suspends (as in `capy::task<T>`), the ramp allocates the frame (`operator new` reads the caller's slot), constructs `promise_type`, suspends at suspend point `0`, and returns the task object before `Coro_resume` is ever entered. When the awaiting parent calls `task::await_suspend(cont, env)`, `set_environment(env)` populates `env_` before transferring into `Coro_resume`, so the very first `bind_thread_slot()` call reads the valid `env_->frame_allocator`.
-   - When `initial_suspend()` continues inline (eager coroutine), the ramp wraps the initial pre-suspension body slice in the same save, `bind_thread_slot()`, and restore sequence after `initial_suspend` finishes.
-   - `Coro_destroy(Frame* f)` (`h.destroy()`) skips `bind_thread_slot()`. Destroying an unstarted task or unwinding an abandoned coroutine chain during context shutdown leaves the destroying thread's slot unchanged.
+1. **Stack-resident `__saved` (`!coro.outside.frame`) avoids use-after-free on cross-thread completion:** Inside `await_suspend(h)`, an awaitable commonly posts `h` to another worker thread, which can immediately resume `h`, run the coroutine to completion, and free `*f` before `Coro_resume` on the first thread finishes its epilogue. Attaching [`!coro.outside.frame`](https://llvm.org/docs/Coroutines.html#coro-outside-frame-metadata) to `__saved` (or materializing `%saved` inside `ResumeClone` after frame construction) keeps `__saved` in a native CPU stack slot or callee-saved register of `Coro_resume` rather than inside `*f`, so restoring `__saved` touches only the first thread's own CPU stack and thread slot.
+2. **Straight-line entry store and three-exit restoration:** Emitting `__builtin_thread_slot_set<Tag>(__bound)` unconditionally on entry avoids a branch diamond so single-block dead-store folding applies cleanly. In [`CoroSplit.cpp`](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Transforms/Coroutines/CoroSplit.cpp), symmetric transfer splits the basic block at `ResumeCall` (`Shape.SymmetricTransfers`) before `@llvm.coro.end`, while C++20 [`[dcl.fct.def.coroutine]`](https://eel.is/c++draft/dcl.fct.def.coroutine#14) allows `promise.unhandled_exception()` to rethrow out of `Coro_resume` through `replaceUnwindCoroEnd` (`coro.end(true)`). Inserting the `__saved` restore at fallthrough `coro.end(false)`, immediately before each `Shape.SymmetricTransfers` call, and at unwind `coro.end(true)` balances the slot across every normal and exceptional exit.
+3. **`O(1)`-stack `musttail` symmetric transfer:** LLVM's [`musttail`](https://llvm.org/docs/LangRef.html#id335) verifier requires `musttail call` to immediately precede `ret void`, while allowing arbitrary instructions *before* `musttail call`. Placing `thread_slot.set(Tag, __saved)` right before `musttail call fastcc void %resume_fn(ptr %next)` preserves pure tail-call codegen (`jmp`). Across a chain `A -> B -> C -> noop_coroutine()` started on a thread whose initial slot is `S0`, each coroutine saves `S0`, binds its own allocator, and restores `S0` before jumping to the next handle, keeping stack depth constant across separately compiled libraries and returning `S0` to raw `h.resume()` callers.
+4. **Lazy tasks, eager coroutines, `final_suspend`, and `Coro.destroy`:**
+   - When `initial_suspend()` suspends (as in `capy::task<T>`), the ramp allocates the frame (`operator new` reads the caller's slot), constructs `promise_type`, suspends at suspend point `0`, and returns the task object before `Coro_resume` is entered. When the parent calls `task::await_suspend(cont, env)`, `set_environment(env)` populates `env_` before transferring into `Coro_resume`, so the first `bind_thread_slot()` call sees `env_->frame_allocator`.
+   - When `initial_suspend()` continues inline (eager coroutine), the ramp wraps the initial pre-suspension body slice in the same save, `bind_thread_slot()`, and restore sequence after `initial_suspend` completes.
+   - Under [`[coroutine.handle.resumption]`](https://eel.is/c++draft/coroutine.handle.resumption#2), resuming a coroutine suspended at `final_suspend` is undefined behavior (`CoroSplit` omits `final_suspend` from `Coro_resume`'s entry switch), and `Coro_destroy(Frame* f)` (`h.destroy()`) skips `bind_thread_slot()`, leaving the destroying thread's slot unchanged during teardown.
 
-### 3.6 HALO (`CoroElide`) and Dead-Store Elimination
+### 3.6 HALO (`CoroElide`) and Intrinsic Store Folding
 
-Keeping `@llvm.cxx.thread_slot.get` and `.set` visible as pure `(InaccessibleMem: Tag)` intrinsics through the middle-end pipeline lets HALO eliminate slot manipulation alongside frame allocation. Consider a launcher or `run(&arena)` scope invoking a short-lived child coroutine `compute()` whose allocation is elided by `CoroElide`:
+When a child coroutine body is visible in the same translation unit (or under LTO) and [`CoroElide`](https://llvm.org/docs/Coroutines.html#coroelide) elides its heap allocation, keeping `thread_slot.get` and `thread_slot.set` as IR intrinsics lets the middle-end fold away the surrounding slot writes as well:
 
 ```llvm
 ; before CoroElide, after inlining ramp and scope
@@ -342,17 +365,19 @@ call void @deallocate_from(ptr %frame, i64 64)
 call void @llvm.cxx.thread_slot.set(metadata !"Tag", ptr %saved)
 ```
 
-1. **`CoroElide` removes `operator new` and `operator delete`:** Frame storage becomes a local `alloca` in the caller, deleting `%mr = call ptr @llvm.cxx.thread_slot.get(metadata !"Tag")`.
-2. **Dead Store Elimination (DSE) removes the inner `set`:** With zero intervening reads of `(InaccessibleMem: Tag)` and zero opaque external calls between `set(!"Tag", %arena)` and `set(!"Tag", %saved)`, the first `set` is a dead store and is deleted.
-3. **Redundant-store folding removes the restore and load:** `set(!"Tag", %saved)` now writes back the exact SSA value `%saved` just read from `get(!"Tag")` with zero intervening writes to `(InaccessibleMem: Tag)`. Both `set(!"Tag", %saved)` and `%saved = get(!"Tag")` fold away, leaving zero instructions.
+1. **`CoroElide` and `SimplifyCFG` remove `operator new`:** Folding `@llvm.coro.alloc` to `false` replaces the heap frame with a caller `alloca` and deletes the unreachable allocation block containing `%mr = call ptr @llvm.cxx.thread_slot.get(metadata !"Tag")`.
+2. **35-line intrinsic combine folds overwritten and identity `set` calls:** Standard LLVM `DSEPass` in [`DeadStoreElimination.cpp`](https://github.com/llvm/llvm-project/blob/main/llvm/lib/Transforms/Scalar/DeadStoreElimination.cpp) skips `inaccessiblemem` calls because `MemoryLocation::getForDest` requires an `argmem` pointer operand. Compilers therefore add a ~35-line intrinsic combine in `InstCombine` or `CoroCleanup` with two rules:
+   - `set(Tag, v1)` followed by `set(Tag, v2)` with zero intervening reads or clobbers of `(InaccessibleMem: Tag)` erases `set(Tag, v1)`.
+   - `set(Tag, %v)` where `%v` is `get(Tag)` with zero intervening writes or clobbers to `(InaccessibleMem: Tag)` erases `set(Tag, %v)`.
+3. **Trivial dead-instruction cleanup removes `get`:** Once both `set` calls are erased, `%saved = call ptr @llvm.cxx.thread_slot.get(metadata !"Tag")` (`nounwind willreturn` with zero uses) is erased automatically by `isInstructionTriviallyDead`, leaving zero machine instructions. Separately compiled `.cpp` coroutines whose bodies are opaque to `CoroElide` execute the normal 1-to-4-load heap-allocation path.
 
-Delaying target-specific TLS/TEB lowering until after `CoroSplit`, inlining, `CoroElide`, and DSE gives coroutines one-instruction hardware reads when frames allocate on the heap and zero instructions when HALO elides them.
+Delaying target-specific TLS/TEB expansion until after `CoroSplit`, inlining, `CoroElide`, and `InstCombine` gives coroutines direct per-thread reads when frames allocate on the heap and zero instructions when HALO elides them inline.
 
 ---
 
-## 4. Applying `std::thread_slot` to Boost.Capy and Scope Limits
+## 4. Applying `std::thread_slot` to Boost.Capy, Implementation Scope, and Limits
 
-This section shows what `std::thread_slot` and `bind_thread_slot()` replace in [Boost.Capy](https://github.com/cppalliance/capy) and states the concrete cases where `std::thread_slot` does not apply.
+This section shows what `std::thread_slot` and `bind_thread_slot()` replace in [Boost.Capy](https://github.com/cppalliance/capy), summarizes the two-layer compiler implementation cost, and states the cases where `std::thread_slot` does not apply.
 
 ### 4.1 Effect on Boost.Capy
 
@@ -361,19 +386,26 @@ Replacing Capy's `thread_local` frame-allocator plumbing with `frame_slot` simpl
 | Capy Mechanism Today | Role Under `thread_local` | Replacement With `std::thread_slot` |
 |---|---|---|
 | [`src/ex/frame_allocator.cpp`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/src/ex/frame_allocator.cpp) + `BOOST_CAPY_DYN_LINK` | Single slot across DLLs and `.so`s via exported call | Removed; `frame_slot::get()` coalesces header-only |
-| `BOOST_CAPY_NOINLINE` in [`frame_allocator.hpp`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/frame_allocator.hpp#L62-L66) | Stops `&mr` caching across `co_await` | Removed; `@llvm.coro.suspend` clobbers `(InaccessibleMem: *)` |
+| `BOOST_CAPY_NOINLINE` in [`frame_allocator.hpp`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/frame_allocator.hpp#L62-L66) | Stops `&mr` caching across `co_await` | Removed; `@llvm.coro.suspend` clobbers `inaccessiblemem` |
 | [`safe_resume`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/coro_chain.hpp#L79) + [`chain_state::resume`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/coro_chain.hpp#L392) guard | Saves and restores caller TLS around `.resume()` | Removed; `Coro.resume` saves and restores on the CPU stack |
 | `set_current_frame_allocator` in `task`, `context_awaiter`, `root_awaiter`, `when_all`, `when_any`, `write_now` | Rewrites TLS on every `initial_suspend` and `await_resume` | Replaced by `bind_thread_slot()` on the promise; `await_ready()` loops pay zero slot writes |
 | `saved_tls_` + `restored_` in `run_async`, `run`, `run_blocking` | Restores caller TLS before suspension or on throw | Replaced by `frame_slot::scope` and `release()` |
 
 Non-coroutine bridges based on [`root_work_base`](https://github.com/cppalliance/capy/blob/192aa40b362c6958061cf44e1761efdc9d9b52c8/include/boost/capy/ex/root_promise_base.hpp#L244) - including the `std::execution` sender bridges in [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) and the Bloomberg BDE callback bridges in [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf) - also become safe under raw `next.resume()` calls directly, because `Coro.resume` restores the caller's slot before returning.
 
-### 4.2 Scope Limits
+### 4.2 Decoupled Implementation Scope
+
+The proposal separates cleanly into two small, independent compiler layers that preserve existing C++ syntax, coroutine frame layout, and function calling conventions:
+
+- **Layer 1 (`std::thread_slot<Tag, T>` and `scope`):** Two value-only intrinsics, ~15 lines in `BasicAA`, ~35 lines in `InstCombine`, existing `STV_DEFAULT` and `N_WEAK_DEF` symbol flags on ELF and Mach-O, and ~150 lines of `TlsAlloc` + `.CRT$XCC` support in a shared Windows runtime or satellite DLL. Shipping Layer 1 alone removes `BOOST_CAPY_DYN_LINK`, `BOOST_CAPY_NOINLINE`, and HALO barriers for all C++ callers.
+- **Layer 2 (`promise_type::bind_thread_slot()`):** ~60 lines across frontend promise lookup and `CoroSplit` inserting stack-saved slot swaps at slice entry and the three slice exits around standard `{resume, destroy}` frames, removing manual `safe_resume` wrappers and per-awaiter slot writes.
+
+### 4.3 Scope Limits
 
 Three boundaries remain explicit:
 
 1. **Preconstructed tasks and suspension inside task arguments:** Constructing a task in an earlier statement (`auto t = my_task(); run_async(ex, &mr)(std::move(t));`) or suspending while evaluating a task argument (`co_await run(&mr)(make_task(co_await read_arg()))`) runs `make_task`'s `operator new` outside the launcher's active `scope`. In the preconstructed case, `my_task()` reads whatever slot was active at the earlier statement; in the `co_await`-in-argument case, `read_arg()` suspends the outer coroutine, and resuming the outer coroutine binds the outer coroutine's `bind_thread_slot()` value before `make_task` executes.
-2. **Windows multi-DLL processes with separate static CRTs (`/MT`):** The PE/COFF `.CRT$XCU` registration table in Section 3.3 unifies `Tag` indices across all modules sharing the dynamic C++ runtime (`/MD`). A process that loads multiple DLLs each linking a private static CRT (`/MT`) creates one registry per static CRT unless the runtime anchors the tag-to-index table in an OS-wide per-process resource.
+2. **Windows multi-DLL processes with separate static CRTs (`/MT`):** In `/MD` builds, the shared runtime or STL satellite DLL in Section 3.3 unifies `Tag` indices across all modules in the process. A process that loads multiple DLLs each linking a private static CRT (`/MT`) creates one registry per static CRT unless the runtime publishes its `GetProcessHeap()` registry pointer in a 16-byte pagefile mapping (`CreateFileMappingW(INVALID_HANDLE_VALUE, ..., L"__cxx_tslot_<PID>_<CreationTime>")`) and pins the module owning the `.CRT$XLD` thread-detach callback via `GET_MODULE_HANDLE_EX_FLAG_PIN` (falling back to per-CRT registries inside untrusted sandboxes that restrict `BaseNamedObjects`).
 3. **Freestanding interrupt handlers without thread registers:** Single-core freestanding targets without an OS thread register can lower `std::thread_slot` to a static word, which is unsafe if an interrupt handler preempts an active `scope` and allocates coroutines under the same `Tag`. Freestanding codebases that require interrupt-reentrant custom allocation continue to use the `std::allocator_arg_t` `operator new` overloads described in [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) Section 8.
 
 Within hosted coroutine libraries, `std::thread_slot` replaces manual `thread_local` management while leaving explicit `std::allocator_arg_t` overloads intact for callers that want parameter-list control.
@@ -395,6 +427,3 @@ The author developed and maintains [Capy](https://github.com/cppalliance/capy) a
 Coroutine-native I/O and `std::execution` are complementary. Each serves the domain where its design choices pay off.
 
 This paper asks for nothing.
-
-
-

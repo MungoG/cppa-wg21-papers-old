@@ -2,7 +2,7 @@
 title: "A Minimal Coroutine Execution Model"
 document: P4003R4
 date: 2026-12-06
-intent: ask
+intent: info
 audience: LEWG
 reply-to:
   - "Vinnie Falco <vinnie.falco@gmail.com>"
@@ -495,8 +495,6 @@ The exact same coroutine-free `work` layer serves callback-driven codebases such
 The _ContextAwaitable_ protocol and the `work_item` / `coro_chain` execution layer give C++ a minimal, shared coroutine execution model. At every suspension point, `await_context` delivers executor affinity, cancellation via `std::stop_token`, and frame allocator propagation. Two-argument `await_suspend` catches protocol mismatches at compile time, and `coro_chain` / `work_item` RAII guarantees safe root-downward teardown.
 
 If adopted, C++ gains an interoperable foundation for coroutine-native I/O, TAPS-shaped networking ([P3482R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3482r1.html)), `std::execution` sender pipelines ([P4092R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4092r1.pdf), [P4093R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4093r1.pdf)), and existing callback-driven systems. Without a shared protocol, each framework stays isolated behind incompatible task and executor types.
-
-This paper asks LEWG to advance the _ContextAwaitable_ protocol and its `work` / `chain` execution vocabulary.
 
 ---
 
