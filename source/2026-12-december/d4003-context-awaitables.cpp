@@ -110,22 +110,23 @@ class frame_cb;
 
 namespace detail {
 
-template<auto Fn>
-inline constexpr bool is_nonnull_frame_cb_v = true;
+template<void (*Fn)(frame_cb*)>
+inline constexpr bool is_nonnull_resume_v = true;
 
 template<>
-inline constexpr bool is_nonnull_frame_cb_v<
-    static_cast<void (*)(frame_cb*)>(nullptr)> = false;
+inline constexpr bool is_nonnull_resume_v<nullptr> = false;
+
+template<void (*Fn)(frame_cb*) noexcept>
+inline constexpr bool is_nonnull_destroy_v = true;
 
 template<>
-inline constexpr bool is_nonnull_frame_cb_v<
-    static_cast<void (*)(frame_cb*) noexcept>(nullptr)> = false;
+inline constexpr bool is_nonnull_destroy_v<nullptr> = false;
 
 } // namespace detail
 
 template<void (*Resume)(frame_cb*), void (*Destroy)(frame_cb*) noexcept>
-    requires (detail::is_nonnull_frame_cb_v<Resume> &&
-              detail::is_nonnull_frame_cb_v<Destroy>)
+    requires (detail::is_nonnull_resume_v<Resume> &&
+              detail::is_nonnull_destroy_v<Destroy>)
 struct frame_cb_target {};
 
 class frame_cb
@@ -133,8 +134,14 @@ class frame_cb
 #if defined(__clang__) && (defined(__i386__) || defined(_M_IX86))
     using coro_fn_t = void (__attribute__((fastcall)) *)(frame_cb*);
 
-    template<auto Fn>
+    template<void (*Fn)(frame_cb*)>
     static void __attribute__((fastcall)) abi_thunk(frame_cb* p)
+    {
+        Fn(p);
+    }
+
+    template<void (*Fn)(frame_cb*) noexcept>
+    static void __attribute__((fastcall)) abi_thunk_noexcept(frame_cb* p) noexcept
     {
         Fn(p);
     }
@@ -142,8 +149,8 @@ class frame_cb
     using coro_fn_t = void (*)(frame_cb*);
 #endif
 
-    [[maybe_unused]] coro_fn_t resume_;
-    [[maybe_unused]] coro_fn_t destroy_;
+    coro_fn_t resume_;
+    coro_fn_t destroy_;
 
 protected:
     ~frame_cb() = default;
@@ -151,18 +158,21 @@ protected:
 public:
     template<void (*Resume)(frame_cb*), void (*Destroy)(frame_cb*) noexcept>
     explicit constexpr frame_cb(
-        [[maybe_unused]] frame_cb_target<Resume, Destroy> target) noexcept
+        frame_cb_target<Resume, Destroy> target) noexcept
 #if defined(__clang__) && (defined(__i386__) || defined(_M_IX86))
         : resume_(&abi_thunk<Resume>)
-        , destroy_(&abi_thunk<Destroy>)
+        , destroy_(&abi_thunk_noexcept<Destroy>)
 #else
         : resume_(Resume)
         , destroy_(Destroy)
 #endif
     {
+        (void)target;
+        (void)resume_;
+        (void)destroy_;
         static_assert(
-            detail::is_nonnull_frame_cb_v<Resume> &&
-                detail::is_nonnull_frame_cb_v<Destroy>,
+            detail::is_nonnull_resume_v<Resume> &&
+                detail::is_nonnull_destroy_v<Destroy>,
             "frame_cb callbacks must be non-null");
     }
 
@@ -180,9 +190,11 @@ public:
 };
 
 static_assert(sizeof(frame_cb) == 2 * sizeof(void*));
+static_assert(std::is_standard_layout_v<frame_cb>);
 static_assert(!std::is_base_of_v<frame_cb, work_node>);
 static_assert(!std::is_copy_constructible_v<frame_cb>);
 static_assert(!std::is_move_constructible_v<frame_cb>);
+static_assert(!std::is_destructible_v<frame_cb>);
 
 class [[nodiscard]] work_item
 {

@@ -16,7 +16,7 @@ C++20 coroutines are an untapped resource in the standard. Their language mechan
 
 If we lean into coroutines with an open mind, we get everything. We get clean, natural code for users (`co_await f()`), high performance with zero steady-state allocations and RAII teardown, clean integration with `std::execution` ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html)) senders, and seamless compatibility with existing callback-driven codebases.
 
-The _ContextAwaitable_ protocol delivers three things at every suspension point: an executor, a stop token, and a frame allocator. A coroutine-free `work_item` and `work_queue` layer lets coroutine chains (`coro_chain`), native I/O operations, senders, and callbacks share one executor interface and clean up safely on shutdown. Everything in this paper comes from a complete implementation in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio), illustrated by the self-contained [Compiler Explorer](https://godbolt.org/z/EdndEzM5c) example.
+The _ContextAwaitable_ protocol delivers three things at every suspension point: an executor, a stop token, and a frame allocator. A coroutine-free `work_item` and `work_queue` layer lets coroutine chains (`coro_chain`), native I/O operations, senders, and callbacks share one executor interface and clean up safely on shutdown. Everything in this paper comes from a complete implementation in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio), illustrated by the self-contained [Compiler Explorer](https://godbolt.org/z/3qYWWcWs5) example.
 
 ---
 
@@ -137,7 +137,7 @@ run_async(ex)(my_coroutine());
 
 ### 3.5 How to Allocate
 
-Every coroutine has a frame. In Capy's allocation benchmark ([`bench/allocation.cpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/bench/allocation.cpp): two million iterations of a 4-deep coroutine chain, 66 frames per iteration), a recycling frame allocator removes most of that cost:
+Every coroutine has a frame. In Capy's allocation benchmark ([`bench/allocation.cpp`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/bench/allocation.cpp): two million iterations of a 4-deep coroutine chain, 66 frames per iteration), a recycling frame allocator removes most of that cost:
 
 | Platform    | Frame Allocator  | Time (ms) | Speedup |
 |-------------|------------------|----------:|--------:|
@@ -237,11 +237,11 @@ Capy solves both problems by splitting work scheduling, synthetic continuation h
 
 | Role | `work` (`<coroutine>`-free, C++17) | `frame_cb` ([P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), C++20) | `chain` & roots (C++20) |
 |---|---|---|---|
-| Intrusive queue node | [`work_node`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/work.hpp#L50) (`{resume, destroy, next}`) | - | [`chain_state`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/coro_chain.hpp#L217) `: work_node` |
-| Move-only RAII handle | [`work_item`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/work.hpp#L77) | - | [`coro_chain`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/coro_chain.hpp#L92) `: public work_item` |
-| RAII FIFO queue | [`work_queue`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/work.hpp#L215) | - | *uses `work_queue`* |
-| Continuation handle base | - | [`frame_cb`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L83), [`frame_cb_target`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L64) | *private base of non-coroutine roots* |
-| Root segment base | - | *inherited by `run_async_op` and `root_work_base`* | [`root_promise_base`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L120), [`root_work_base`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L246) |
+| Intrusive queue node | [`work_node`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/work.hpp#L50) (`{resume, destroy, next}`) | - | [`chain_state`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/coro_chain.hpp#L217) `: work_node` |
+| Move-only RAII handle | [`work_item`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/work.hpp#L77) | - | [`coro_chain`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/coro_chain.hpp#L92) `: public work_item` |
+| RAII FIFO queue | [`work_queue`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/work.hpp#L216) | - | *uses `work_queue`* |
+| Continuation handle base | - | [`frame_cb`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/frame_cb.hpp#L91), [`frame_cb_target`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/frame_cb.hpp#L72) | *private base of non-coroutine roots* |
+| Root segment base | - | *inherited by `run_async_op` and `root_work_base`* | [`root_promise_base`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/root_promise_base.hpp#L120), [`root_work_base`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/root_promise_base.hpp#L246) |
 
 `work_node` is a standalone three-pointer standard-layout struct whose `resume` and `destroy` hooks take `work_node*` using the ordinary C++ calling convention. Keeping `work_node` separate from `frame_cb` ensures precompiled C++17 codebases such as Bloomberg BDE stay independent of `<coroutine>` headers and compiler frame ABIs, as shown in [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf) and [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf).
 
@@ -408,7 +408,7 @@ The _ContextAwaitable_ protocol and its `work` / `chain` layer prevent this trap
 - **Suspended:** `env->park(h)` records `h` in the root's `chain_state` and returns an 8-byte move-only `coro_chain` (a `work_item`). Queues and awaitables never hold an unowned raw handle.
 - **Teardown:** Resuming consumes the `coro_chain`; destroying an unresumed `coro_chain` (`~work_item()`) calls `chain_state::abandon()`, unwinding from `root_` (posted to its executor if still running, or destroyed in place after `is_shutdown()`).
 
-Combinators such as [`when_all`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/when_all.hpp) and [`when_any`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/when_any.hpp) in [Capy](https://github.com/cppalliance/capy) build directly on this invariant:
+Combinators such as [`when_all`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/when_all.hpp) and [`when_any`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/when_any.hpp) in [Capy](https://github.com/cppalliance/capy) build directly on this invariant:
 
 ```cpp
 auto [ec, counts] = co_await when_all(std::move(reads));
@@ -423,7 +423,7 @@ Fire-and-forget `run_async(ex)(task())` is only the synchronous `main()` boundar
 
 ## 6. Why Not `std::execution::as_awaitable`?
 
-`std::execution` provides `std::execution::as_awaitable` to wrap a sender as an awaitable. Under type erasure, returning a sender requires heap-allocating the type-erased operation state on `connect` whenever it has no small-buffer optimization (SBO) or exceeds the SBO threshold (measured in [Capy's benchmarks](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/doc/modules/ROOT/pages/benchmarks.adoc)):
+`std::execution` provides `std::execution::as_awaitable` to wrap a sender as an awaitable. Under type erasure, returning a sender requires heap-allocating the type-erased operation state on `connect` whenever it has no small-buffer optimization (SBO) or exceeds the SBO threshold (measured in [Capy's benchmarks](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/doc/modules/ROOT/pages/benchmarks.adoc)):
 
 | Property | Returns awaitable | Returns sender |
 |---|---|---|
@@ -444,7 +444,7 @@ Adopting _ContextAwaitable_ does not isolate I/O from `std::execution` or from e
 
 ### 7.1 `std::execution` Senders (_AwaitableSender_)
 
-In [Capy's `awaitable-sender` example](https://github.com/cppalliance/capy/tree/ccb7fc312991ea738f6c1e77bce5d1729884d70e/example/awaitable-sender), an operation type can satisfy both _ContextAwaitable_ and `std::execution::sender`:
+In [Capy's `awaitable-sender` example](https://github.com/cppalliance/capy/tree/f32b0d1b5642bf663a7a382fed45a93feb31d70c/example/awaitable-sender), an operation type can satisfy both _ContextAwaitable_ and `std::execution::sender`:
 
 ```cpp
 template<class S>
@@ -482,9 +482,9 @@ For consuming senders from coroutines, see [P4092R1](https://www.open-std.org/jt
 
 ### 7.2 Zero-Frame Bridges with `root_work_base` and `work_node`
 
-Previously, bridging an awaitable to a sender cost one trampoline coroutine frame. In Capy, [`root_work_base`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L246) removes that frame by deriving privately from [`frame_cb`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L83), whose opaque design is explored separately in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf).
+Previously, bridging an awaitable to a sender cost one trampoline coroutine frame. In Capy, [`root_work_base`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/root_promise_base.hpp#L246) removes that frame by deriving privately from [`frame_cb`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/frame_cb.hpp#L91), whose opaque design is explored separately in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf).
 
-`root_work_base` binds completion and destroy callbacks at compile time through [`frame_cb_target`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_cb.hpp#L64), embeds `chain_state` and `await_context`, and obtains a synthetic `std::coroutine_handle<>` from `this->handle()` inside [`bind_chain`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/root_promise_base.hpp#L289). The awaited _ContextAwaitable_ sees a normal handle and `await_context`, calling `on_resume()` on completion or `on_abandon()` on shutdown, which maps to `set_stopped()` for senders. When `await_suspend` returns a non-noop handle, the bridge invokes [`safe_resume`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/coro_chain.hpp#L58) so the child's frame allocator does not leak into caller thread-local storage. Receivers that supply `get_context_executor` cross with zero heap allocations.
+`root_work_base` binds completion and destroy callbacks at compile time through [`frame_cb_target`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/frame_cb.hpp#L72), embeds `chain_state` and `await_context`, and obtains a synthetic `std::coroutine_handle<>` from `this->handle()` inside [`bind_chain`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/root_promise_base.hpp#L289). The awaited _ContextAwaitable_ sees a normal handle and `await_context`, calling `on_resume()` on completion or `on_abandon()` on shutdown, which maps to `set_stopped()` for senders. When `await_suspend` returns a non-noop handle, the bridge invokes [`safe_resume`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/coro_chain.hpp#L58) so the child's frame allocator does not leak into caller thread-local storage. Receivers that supply `get_context_executor` cross with zero heap allocations.
 
 The separate coroutine-free `work` layer serves callback-driven codebases such as Boost.Asio and Bloomberg BDE, documented in [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf):
 
