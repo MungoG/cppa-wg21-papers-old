@@ -14,8 +14,6 @@ The open `Environment` template parameter in `std::execution::task` splits corou
 
 `std::execution::task<T, Environment>` ([P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html)) was approved for C++26 as a common coroutine task type. Its `Environment` parameter relies on a two-line concept: `queryable`, which refines only `destructible`. When two libraries define distinct environments, neither `task` can convert to the other, and `write_env` requires callers to name and supply every missing query by hand. Evidence from `[exec]`, NVIDIA's GPU environment, Boost.Asio, nine C++ task libraries, and 2026 committee revisions shows that runtime environment concepts preserve single-parameter `task<T>` compatibility across boundaries.
 
----
-
 ## Revision History
 
 ### R2: December 2026
@@ -33,15 +31,11 @@ The open `Environment` template parameter in `std::execution::task` splits corou
 
 - Initial version.
 
----
-
 ## 1. Introduction
 
 C++20 standardized coroutine mechanics without a standard task type, leaving every async library to define its own return wrapper. C++26 adds `std::execution::task<T, Environment>` ([P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html)) to serve as a shared coroutine type across libraries.
 
 This paper traces what happens when two independent libraries specialize `Environment`. Using the C++26 working draft at [`cplusplus/draft` commit `b43bf1d2`](https://github.com/cplusplus/draft/blob/b43bf1d20967edad7773e2cb6b5f0a47a4624f09/source/exec.tex), deployed GPU queries in [`NVIDIA/stdexec`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/nvexec/stream/common.cuh), production precedent in [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio/reference/awaitable.html), and nine C++ task libraries, it tests whether a two-parameter `task` unifies the ecosystem or fragments public APIs. Companion paper [P4007R4](https://isocpp.org/files/papers/P4007R4.pdf) classifies all five ABI-permanent choices in `std::execution::task`; this paper isolates the `Environment` parameter.
-
----
 
 ## 2. P3552R3
 
@@ -57,15 +51,11 @@ After Sofia approved [P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/pape
 
 Three related topics sit outside this paper: frame-allocator timing and `std::allocator_arg` pollution ([P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf), [P4506R0](https://isocpp.org/files/papers/P4506R0.pdf), [P4007R4](https://isocpp.org/files/papers/P4007R4.pdf) Section 3.2), compound I/O channel routing ([P4090R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4090r1.pdf), [P4091R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4091r1.pdf)), and `void` completion symmetric transfer ([P2583R4](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p2583r4.pdf)).
 
----
-
 ## 3. The Claim
 
 A standard task type is expected to act as a common currency across libraries and eliminate pairwise bridges. At the same time, [P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html) Section 3 (Objective 12) writes: "The `task` coroutine provided by the standard library may not always fit user's needs." SG1 notes on [P1056R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2018/p1056r1.html), quoted in [P3552R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r0.pdf), add: "There can be more than one `task` type for different needs."
 
 Objective 6 of [P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html) Section 3 states why `task` fixes its environment type statically: because a coroutine type is fixed before `connect()` supplies a receiver and queries do not encode return types, `task` cannot forward unknown receiver queries to awaited senders automatically. Sections 4 and 5 test what that design choice does to library boundaries.
-
----
 
 ## 4. `destructible`
 
@@ -77,8 +67,6 @@ template<class T>
 ```
 
 Paragraph 2 of `[exec.queryable.concept]` states that any well-formed `q(env, args...)` expression must meet the semantic requirements of `q`, yet the concept itself enforces no query interface or discovery contract at compile time.
-
----
 
 ## 5. Two Libraries, Two Environments
 
@@ -203,8 +191,6 @@ Jonathan M&uuml;ller observed in [P3801R0](https://www.open-std.org/jtc1/sc22/wg
 
 Defaulting `Environment = env<>` lets callers who accept default `task_scheduler` overhead, `std::allocator<std::byte>`, and `std::exception_ptr`-only errors share one type. The moment any library selects `start_scheduler_type`, `allocator_type`, `error_types`, or custom queries, callers outside that library see a distinct type.
 
----
-
 ## 6. The Asio Precedent
 
 Boost.Asio's [`awaitable<T, Executor>`](https://www.boost.org/doc/libs/release/doc/html/boost_asio/reference/awaitable.html) is the only production two-parameter coroutine type in C++. Most users stay on the type-erased default `any_io_executor`. When users bind a concrete executor or compose custom awaitables across executor types, incompatibility errors appear:
@@ -216,8 +202,6 @@ Boost.Asio's [`awaitable<T, Executor>`](https://www.boost.org/doc/libs/release/d
 - Custom awaitable authoring barriers ([`chriskohlhoff/asio#795`](https://github.com/chriskohlhoff/asio/issues/795)).
 
 Asio's executor concept is a closed interface, so `any_io_executor` can erase it behind virtual dispatch. `Environment` is an open query set with no fixed virtual table to erase against directly.
-
----
 
 ## 7. Design Intent
 
@@ -243,8 +227,6 @@ Nishanov stated in [P0975R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers
 > "Different category of people have different desires for their asynchronous runtime so coroutines are open ended, they can hook up to anything you want."
 
 Putting `Environment` into `task<T, Environment>` moves environment customization from awaitables and promises into the public return type. Cross-language data in [P4045R0](https://isocpp.org/files/papers/P4045R0.pdf) reports the same split across fifteen languages: thirteen of fourteen peer languages use colorless calls or one task parameter, and Scala added direct-style `Ox` alongside three-parameter `ZIO[R, E, A]`.
-
----
 
 ## 8. The Ecosystem
 
@@ -279,8 +261,6 @@ Jonathan M&uuml;ller describes Google's `Co` in [P3801R0](https://www.open-std.o
 
 Distinct single-parameter task types still interoperate through the C++20 awaitable protocol: Klemens Morgenstern's [`cross_await`](https://github.com/klemens-morgenstern/cross_await) implements four cross-library bridges in 51 to 105 lines each, and [P4092R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4092r1.pdf), [P4093R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4093r1.pdf), and [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) bridge between single-parameter coroutines and `std::execution` senders. [P4034R0](https://isocpp.org/files/papers/P4034R0.pdf) examines how ecosystem growth depends on libraries composing across headers through one shared async interface.
 
----
-
 ## 9. Concepts Mitigate the Risk
 
 Constraining awaitables with a concept instead of parameterizing the task type keeps `task<T>` at one template parameter while enforcing protocol compatibility at `co_await` sites.
@@ -312,8 +292,6 @@ Requiring two-argument `await_suspend(h, env)` makes incompatible async models f
 
 Within `std::execution`, Ian Petersen's C++29 proposal [P4223R2](https://isocpp.org/files/papers/P4223R2.html) (`std::execution::function`) independently applies this principle at type-erased sender interfaces. Section 7.3 of `P4223R2` cites an earlier revision of this paper ([P4089R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r1.pdf) Section 9) and specifies required environment queries (`Return(Query, Args...)`) as constraints on the caller's environment rather than putting an `Environment` template parameter on `function`.
 
----
-
 ## 10. Frequently Raised Concerns
 
 **Q1: Nicol Bolas is not normative.** The normative design-intent sources are Nishanov's WG21 papers [P0975R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2018/p0975r0.html) and [P1362R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2018/p1362r0.pdf). Seven independent one-parameter C++ coroutine libraries in Section 8 and thirteen of fourteen peer languages in [P4045R0](https://isocpp.org/files/papers/P4045R0.pdf) show the same engineering convergence empirically.
@@ -332,27 +310,27 @@ Within `std::execution`, Ian Petersen's C++29 proposal [P4223R2](https://isocpp.
 
 **Q8: Does C++29 `std::execution::function` (`P4223R2`) eliminate the issue?** `P4223R2` confirms the diagnosis by erasing `task`'s environment type behind `std::execution::function` at ABI boundaries, yet it targets C++29, leaves C++26 `task<T, Environment>` unchanged, and incurs wrapper instruction overhead measured in [D4481R0](https://isocpp.org/files/papers/D4481R0.html) Section 3.1 (`2,484` vs. `732` instructions on GCC 13.3 cache misses) and [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) Section 4.
 
----
-
 ## Conclusion
 
 The open `Environment` parameter in `std::execution::task<T, Environment>` (`P3552R3`) fragments coroutine return types across independent libraries with no general conversion mechanism. The constraint is structural, documented by two-line `queryable = destructible` in `[exec.queryable.concept]`, growing standard and custom query sets in `nvexec` and B&uacute;zios `P4453R1`, production precedent in Boost.Asio, and nine surveyed C++ task libraries. Separating C++20 coroutine interoperability around awaitable concepts (`ContextAwaitable`) preserves single-parameter `task<T>` signatures across compiled libraries while letting `std::execution::task` serve static sender graphs.
-
----
 
 ## Disclosure
 
 The author provides information and serves at the pleasure of the committee.
 
-Vinnie Falco is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio).
+The author is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio).
 
-This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4007R4](https://isocpp.org/files/papers/P4007R4.pdf), [P4034R0](https://isocpp.org/files/papers/P4034R0.pdf), [P4045R0](https://isocpp.org/files/papers/P4045R0.pdf), [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf), [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf), [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf), and [P4506R0](https://isocpp.org/files/papers/P4506R0.pdf). Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
+The author believes coroutine-native I/O is a practical foundation for networking in C++ and has a professional interest in the adoption of Boost.Capy and Boost.Corosio. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off. Klemens Morgenstern authored the [`cross_await`](https://github.com/klemens-morgenstern/cross_await) bridges (Section 8) and Peter Dimov identified the frame-allocator propagation gap; neither is a co-author.
 
-Klemens Morgenstern authored the [`cross_await`](https://github.com/klemens-morgenstern/cross_await) bridges (Section 8) and Peter Dimov identified the frame-allocator propagation gap; neither is a co-author. One limitation is that C++26 `<execution>` checks rely on `cplusplus/draft` (`b43bf1d2`), `NVIDIA/stdexec`, and `bemanproject/execution` rather than shipping standard libraries. The author verified all referenced papers, draft sections, and repository links on December 8, 2026 and used AI-assisted tooling to check citations and tighten prose.
+One limitation is that C++26 `<execution>` checks rely on `cplusplus/draft` (`b43bf1d2`), `NVIDIA/stdexec`, and `bemanproject/execution` rather than shipping standard libraries.
+
+This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4007R4](https://isocpp.org/files/papers/P4007R4.pdf), [P4034R0](https://isocpp.org/files/papers/P4034R0.pdf), [P4045R0](https://isocpp.org/files/papers/P4045R0.pdf), [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf), [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf), [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf), and [P4506R0](https://isocpp.org/files/papers/P4506R0.pdf).
+
+Methodology: Referenced papers, draft sections, and repository links were inspected and verified on December 8, 2026.
+
+The author used machine-assisted drafting to verify citations and tighten prose.
 
 This paper asks for nothing.
-
----
 
 ## Acknowledgments
 

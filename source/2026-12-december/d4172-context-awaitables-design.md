@@ -18,8 +18,6 @@ This paper documents the design rationale for the _ContextAwaitable_ protocol an
 
 Read P4003R4 first for the vocabulary and protocol; read this paper when you need the design audit trail.
 
----
-
 ## Revision History
 
 ### R2: December 2026
@@ -37,13 +35,9 @@ Read P4003R4 first for the vocabulary and protocol; read this paper when you nee
 
 * Initial draft.
 
----
-
 ## 1. Introduction
 
 This paper records the design decisions behind [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), implemented in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio).
-
----
 
 ## 2. Why Standardize
 
@@ -54,8 +48,6 @@ Without a shared waist, every library invents its own task type and environment.
 Leaving this vocabulary to the ecosystem has already been tested. [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) has existed for over twenty years, yet no shared coroutine execution protocol emerged across C++ networking libraries. Standardizing the narrow waist solves that coordination problem.
 
 Historical context on committee networking priorities appears in [P0592R5](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p0592r5.html), [P2452R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2452r0.html), [P2453R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2453r0.html), [P3185R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p3185r0.html), [P3482R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3482r1.html), and [P4099R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4099r1.pdf).
-
----
 
 ## 3. Audiences
 
@@ -98,8 +90,6 @@ I/O library authors write leaf awaitables (`tcp_socket::read_some()`, `corosio::
 
 Sections 4-7 evaluate each facility against the expected skills of its audience.
 
----
-
 ## 4. Protocol Basics
 
 ### 4.1 `co_await`
@@ -139,8 +129,6 @@ struct await_context
 *Why these four fields:* Executor, stop token, and frame allocator are what every awaitable needs at suspension time. `chain` points to the root segment's `chain_state` so `env->park(h)` can bind the suspended leaf into an RAII `coro_chain`. Extra application context belongs in `execution_context` services (Section 5.5).
 
 *Why `const*`:* The launch site owns `await_context`, and every coroutine in the chain borrows it. Passing `const*` prevents accidental copies and enforces immutability within a segment. To change parameters for a subtask, use `run` (Section 7.2).
-
----
 
 ## 5. I/O Operations
 
@@ -210,8 +198,6 @@ Stop tokens flow forward from the launch site to the I/O object (`CancelIoEx` on
 
 I/O objects, timers, and strands bind their shared state to an `execution_context` (which owns the reactor, default frame allocator, and ordered-shutdown `service` singletons) rather than carrying heavy state inside every copied executor. This design comes from the Networking TS ([N4242](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2014/n4242.html), [N4575](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2016/n4575.pdf), [N4711](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4711.pdf)) and [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html), and `use_service<T>()` requires no RTTI (implementations can key services on static template-instantiation addresses under `-fno-rtti`). Teardown runs in two phases: `shutdown()` sets `is_shutdown()` to `true` and stops services in reverse creation order while every service still exists, so `chain_state::abandon()` destroys remaining chains in place rather than re-posting them; `destroy()` then deletes the services.
 
----
-
 ## 6. Task Types
 
 ### 6.1 _ContextRunnable_
@@ -239,8 +225,6 @@ Coroutine frames have repeating sizes and nested lifetimes. In Capy's allocation
 #### 6.3.1 The Recycling Pattern
 
 In a server loop (accept, read, parse, write), the same coroutines run with the same frame sizes in nested order. A size-keyed free list turns every steady-state frame allocation after warmup into an O(1) cache hit with zero system calls. The strategy is a quality-of-implementation choice; the standard only provides the `memory_resource` hook.
-
----
 
 ## 7. Application Surface
 
@@ -418,8 +402,6 @@ This design relies directly on the `work` and `chain` primitives:
 - **Abandonment safety:** If an executor shuts down while a branch is suspended, `~work_item()` calls `branch::on_abandon()`, which resets `task_` (unwinding `c -> b -> a` innermost-first while `chain_` and `env_` are live) and sets `lost_ = true`. When the last branch finishes, `j.reset()` unwinds the coroutine awaiting `scope.join()` from its root.
 - **Race-free accounting:** `count_` starts at `1` for `join()`, `spawned_` records committed work, and `join()` parks `joiner_` before its `acq_rel` decrement. Unused scopes destroy cleanly, throwing `ex_ref.post` cleans up `branch` and rolls back `count_`, and destroying a scope after `spawn()` without awaiting `join()` calls `std::terminate()` even if all branches have already finished.
 
----
-
 ## 8. Frame Allocator Propagation
 
 [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) proves that C++20 offers only two channels to deliver an allocator to `operator new`: the parameter list (`allocator_arg_t`) and out-of-band state.
@@ -456,8 +438,6 @@ inline void safe_resume(std::coroutine_handle<> h) noexcept
 
 The out-of-band slot is a single-purpose write-through cache whose canonical value lives in `await_context`. Every resume path writes it before the coroutine body runs, and every frame stores its `memory_resource*` in a footer for thread-independent deallocation.
 
----
-
 ## 9. Ergonomics
 
 With `await_context` and out-of-band frame allocator propagation, application handlers stay clean:
@@ -479,8 +459,6 @@ route_task https_redirect(route_params& rp)
 
 No executor, allocator, or stop-token parameters clutter business logic, and `executor_ref` keeps `task<T>` at one template parameter for separate compilation and a stable ABI.
 
----
-
 ## 10. Complement: `std::execution` and Callback Frameworks
 
 [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) excels at DAG-shaped parallel and GPU compute graphs. Byte-oriented I/O is mostly sequential chains. The two models complement each other and connect cleanly in both directions:
@@ -490,8 +468,6 @@ No executor, allocator, or stop-token parameters clutter business logic, and `ex
 - **Zero-frame bridges via `root_work_base` and `work_node`:** [`root_work_base`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/root_promise_base.hpp#L246) derives privately from opaque [`frame_cb`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/frame_cb.hpp#L91), binds callbacks via [`frame_cb_target`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/frame_cb.hpp#L72), and obtains its handle from `frame_cb::handle()` as explored in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf). Both [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) sender operation states and callback frameworks such as [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) and Bloomberg BDE, detailed in [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf), drive any _ContextAwaitable_ with zero trampoline frames and call `safe_resume` on returned handles. In the other direction, `coro_chain::operator()()` submits directly to `asio::post`, while standalone `work_node` callbacks share `work_queue` and `Executor::post(work_item&&)` without touching `<coroutine>`.
 
 Historical executor analysis across [P0443R14](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p0443r14.html), [P1525R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1525r0.pdf), [P2464R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2021/p2464r0.html), and [P2453R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2453r0.html) is recorded in [P4094R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4094r1.pdf), [P4095R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4095r1.pdf), [P4096R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4096r1.pdf), [P4097R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4097r1.pdf), and [P4098R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4098r1.pdf).
-
----
 
 ## 11. Evidence and Accountability ([P4133R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4133r0.pdf))
 
@@ -812,17 +788,23 @@ public:
 
 Derived promise types should override `transform_awaitable` rather than `await_transform` so `this_coro` tags remain active. (In Capy, `root_promise_base<Derived>` extends this base with `chain_state` and `await_context` for segment-owning root coroutines.)
 
----
-
 ## Disclosure
 
-The author provides information and serves at the pleasure of the committee. Falco and Gerbino developed and maintain [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio) and believe coroutine-native I/O is a practical foundation for networking in C++. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
+The authors provide information and serve at the pleasure of the committee.
+
+Vinnie Falco is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio). Falco and Steve Gerbino developed and maintain Boost.Capy and Boost.Corosio. The C++ Alliance employs Mungo Gill.
+
+The authors believe coroutine-native I/O is a practical foundation for networking in C++ and have a professional interest in the adoption of Boost.Capy and Boost.Corosio. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
+
+One limitation of this paper is that implementation experience and measurements come from Boost.Capy and Boost.Corosio rather than a shipping standard-library implementation, and the post-adoption predictions in Section 11 remain unmeasured until multi-vendor adoption occurs.
+
+This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf), [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf), and [P4506R0](https://isocpp.org/files/papers/P4506R0.pdf).
+
+The authors used machine-assisted drafting to verify citations and tighten prose.
 
 This paper asks for nothing.
 
----
-
-## Acknowledgements
+## Acknowledgments
 
 The authors thank Chris Kohlhoff for [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) and Lewis Baker for his work on C++ coroutines and symmetric transfer. We also thank Peter Dimov and Mateusz Pusz for feedback, and Mohammad Nejati, Michael Vandeberg, and Klemens Morgenstern for implementation work. Ian Petersen independently adopted the frame-allocator pattern in stdexec (`exec::function` in [NVIDIA/stdexec#2040](https://github.com/NVIDIA/stdexec/pull/2040)), crediting Capy's recycling allocator.
 

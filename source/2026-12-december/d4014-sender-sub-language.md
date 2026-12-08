@@ -15,8 +15,6 @@ This paper explains, demonstrates, and maps every sender algorithm in C++26 - al
 
 The authors dedicate all original content in this paper to the public domain under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). It may be freely reused as the basis of tutorials, documentation, and other teaching materials.
 
----
-
 ## Revision History
 
 ### R3: December 2026
@@ -44,8 +42,6 @@ The authors dedicate all original content in this paper to the public domain und
 ### R0: March 2026 (pre-Croydon mailing)
 
 - Initial version.
-
----
 
 ## 1. Theoretical Foundations
 
@@ -89,8 +85,6 @@ Timothy Griffin's 1990 paper ["A Formulae-as-Types Notion of Control"](https://d
 | `bulk` family                             | Data-parallel map                           |
 
 The names are not arbitrary. The P2300R0 authors chose them with care, and the choices reflect genuine scholarship. `just` echoes [Haskell](https://www.haskell.org/onlinereport/haskell2010/)'s `Just`. `let_value` mirrors monadic bind. The three completion channels form a closed effect algebra. The framework is grounded in real theory, and the theory is worth knowing before the tutorial begins.
-
----
 
 ## 2. Value Lifting
 
@@ -205,8 +199,6 @@ std::optional<
     result = query_database_sync(stmt);
 ```
 
----
-
 ## 3. Transformation
 
 Take what came before, apply a function, and pass the result forward. The transformation algorithms are the most natural thing a pipeline can do - they turn one value into another.
@@ -289,8 +281,6 @@ std::optional<int> maybe = try_compute();
 int result = maybe.value_or(0);
 ```
 
----
-
 ## 4. Monadic Composition
 
 Sometimes the next step in a computation is itself a whole new computation. The `let_*` family handles that moment - when the function returns not just a value, but an entire pipeline.
@@ -371,8 +361,6 @@ auto sndr = just_stopped()
 And for cancellation. The replacement for a stopped operation is itself a sender - a new computation that takes over where the cancelled one left off.
 
 `let_stopped` converts a cancellation into a new computation. The function receives no arguments - the stopped channel supplies no payload - and returns a sender whose completion replaces the stopped signal. The reader will recognize the pattern: Each `let_*` variant handles one channel and routes its result into a new sender. Regular C++ expresses cancellation in application logic rather than on a third return channel.
-
----
 
 ## 5. Execution Contexts
 
@@ -530,8 +518,6 @@ source_ctx.on_complete(
     });
 ```
 
----
-
 ## 6. Environment
 
 A pipeline sometimes needs to ask its surroundings a question - what scheduler am I running on, what allocator should I use, has anyone asked me to stop? The environment holds those answers, and these algorithms read from it and write to it.
@@ -604,8 +590,6 @@ The equivalent program (passing a disconnected `std::stop_token` instead of the 
 ```cpp
 commit_transaction(db, txn, std::stop_token{});
 ```
-
----
 
 ## 7. Structured Concurrency
 
@@ -693,8 +677,6 @@ auto result = combine(
 
 Note on multi-shot sharing: Senders in C++26 are single-shot (linear in [Girard's logic](<https://doi.org/10.1016/0304-3975(87)90045-4>)) and consumed once by `connect`. Earlier P2300 drafts included `split(sndr)` to apply linear-logic contraction via reference-counted shared state, allowing multiple downstream consumers; `split` was removed prior to C++26 and remains available as a `stdexec` extension rather than part of the C++26 standard library.
 
----
-
 ## 8. Signal Adaptation
 
 Sometimes the shape of a completion does not quite fit what the next stage expects. These algorithms reshape it - wrapping values, collapsing channels, making everything line up.
@@ -773,8 +755,6 @@ if (!result)
         std::make_error_code(
             std::errc::timed_out));
 ```
-
----
 
 ## 9. Data Parallelism
 
@@ -873,8 +853,6 @@ std::for_each(std::execution::par,
     [](auto& p) { p = apply_filter(p); });
 ```
 
----
-
 ## 10. Async Scopes
 
 When work is spawned dynamically, someone has to keep track of it. These algorithms tie each sender's lifetime to a scope, so that shutdown waits for everything to finish.
@@ -971,8 +949,6 @@ auto future = std::async(
     [&] { return fetch_data(key); });
 auto result = process(future.get());
 ```
-
----
 
 ## 11. The `task` Coroutine Type
 
@@ -1257,8 +1233,6 @@ auto [stored] =
 
 The `task` enters the sender world as a first-class participant. The coroutine's completion signatures become the sender's completion signatures. The scheduler affinity, allocator support, and error handling all compose through the sender protocol. The programmer has everything they need.
 
----
-
 ## 12. Composition
 
 The final composition example demonstrates how senders and coroutines compose together in a realistic program. The example uses four layers, each building on the previous, combining the algorithms from this tutorial into a single system. The resulting program is readable - each layer is a natural application of the patterns introduced earlier.
@@ -1420,8 +1394,6 @@ task<actuator_result> safety_controller(
         actuator_result::emergency();
 }
 ```
-
----
 
 ## 13. Real World Examples
 
@@ -1688,8 +1660,6 @@ In [D4481R0](https://isocpp.org/files/papers/D4481R0.html) Section 3.1, Petersen
 
 On shipping Clang, GCC, and MSVC compilers today, [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) shows an opaque `frame_cb` bridge that lets `std::execution` pipelines drive [Corosio](https://github.com/cppalliance/corosio) sockets without heap allocations or extra coroutine frames. Meanwhile, single-parameter `capy::task<T>` from [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) preserves an 8-byte separately compiled interface (running 6,400 loopback reads in 1,911.8 to 2,029.8 ns per operation without steady-state allocations) and invokes parallel `stdexec::bulk` offload on the same reactor queue.
 
----
-
 ## 14. Conclusion
 
 This tutorial has progressed from the simplest sender algorithm - `just(42)` - to a four-layer composition of sender pipelines and coroutines, and then to real-world algorithm implementations drawn from production repositories. Some readers may find the later examples challenging. There is no rush. The examples reward careful study and repeated reading. The Sender Sub-Language is C++26's asynchronous programming model - the standard's answer to structured concurrency and heterogeneous execution. The programmer who masters it has mastered the model the standard provides. With patience and practice, every pattern in this tutorial becomes familiar.
@@ -1698,27 +1668,23 @@ There is something to be said for one size fits all. Every C++ developer learns 
 
 [The ecosystem provides](https://corosio.org), bridging single-parameter coroutine networking from [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4045R0](https://isocpp.org/files/papers/P4045R0.pdf), and [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) directly to `std::execution`.
 
----
-
 ## Disclosure
 
 The authors provide information and serve at the pleasure of the committee.
 
-Falco is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Capy](https://github.com/cppalliance/capy), and [Corosio](https://github.com/cppalliance/corosio).
+Vinnie Falco is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio). The C++ Alliance employs Mungo Gill.
 
-The authors do not propose standardizing networking. Instead, the minimal _ContextAwaitable_ and executor surface documented in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), published in the same mailing, together with the `frame_cb` design explored in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), allows the ecosystem to compete in providing bridges and I/O runtimes.
-
-Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
+The authors do not propose standardizing networking; instead, the minimal _ContextAwaitable_ and executor surface in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) and the `frame_cb` design in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf) allow the ecosystem to provide bridges and I/O runtimes, and the authors have a professional interest in the adoption of Boost.Capy and Boost.Corosio. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
 
 One limitation of this paper is that its examples use illustrative domain primitives and were compile-checked against `NVIDIA/stdexec` rather than a shipping standard-library C++26 `<execution>` implementation.
 
-This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4034R0](https://isocpp.org/files/papers/P4034R0.pdf), [P4045R0](https://isocpp.org/files/papers/P4045R0.pdf), [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf), and [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf).
+This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4034R0](https://isocpp.org/files/papers/P4034R0.pdf), [P4045R0](https://isocpp.org/files/papers/P4045R0.pdf), [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf), and [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf).
 
 All original content in this paper is dedicated to the public domain under [CC0 1.0 Universal](https://creativecommons.org/publicdomain/zero/1.0/). This dedication does not affect the non-exclusive rights already granted to ISO/IEC and INCITS through the authors' participation in standards development. Anyone may freely reuse, adapt, or republish this material - in whole or in part - as tutorials, documentation, or other teaching materials, with or without attribution.
 
-This paper asks for nothing.
+The authors used machine-assisted drafting to verify citations and tighten prose.
 
----
+This paper asks for nothing.
 
 ## Acknowledgments
 

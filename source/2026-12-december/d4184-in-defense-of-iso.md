@@ -75,8 +75,16 @@ ISO's DIS ballot protects global portability and stops permanent ABI defects bef
 
 The author provides information and serves at the pleasure of the committee.
 
-The author is President of The C++ Alliance, which funds GCC and Clang engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, Boost.Capy, and Boost.Corosio. The author co-authored [P4334R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4334r0.pdf) on C++26 Contracts and authored or co-authored [P4130R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4130r0.pdf), [P4195R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4195r1.pdf), [P4183R0](https://isocpp.org/files/papers/P4183R0.pdf), and [P4420R0](https://isocpp.org/files/papers/P4420R0.pdf).
+The author is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio).
 
-The author verified every linked ISO and WG21 document on December 6, 2026, and used AI-assisted tooling for cross-checks and prose editing.
+The author co-authored [P4334R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4334r0.pdf) on C++26 Contracts and authored or co-authored WG21 governance analyses in [P4130R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4130r0.pdf) and [P4195R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4195r1.pdf).
+
+One limitation of this analysis is that only public ISO Directives, WG21 papers, and published ballot summaries are cited, whereas National Body mirror-committee deliberations remain private.
+
+This paper accompanies [P4183R0](https://isocpp.org/files/papers/P4183R0.pdf) and [P4420R0](https://isocpp.org/files/papers/P4420R0.pdf).
+
+Methodology: Linked ISO Directives and WG21 documents were inspected and verified on December 6, 2026.
+
+The author used machine-assisted drafting to verify citations and tighten prose.
 
 This paper asks for nothing.

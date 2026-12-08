@@ -156,11 +156,17 @@ WG21 reports to SC 22, and SC 22 belongs to the National Bodies. At Kona, Nation
 
 The author provides information and serves at the pleasure of the committee.
 
-The author is President of The C++ Alliance, which funds GCC and Clang compiler work and sponsors Boost libraries including Boost.Beast, Boost.JSON, and Boost.URL, along with conditionally accepted Boost.Capy and Boost.Corosio. The C++ Alliance employs Mungo Gill, whose earlier Bloomberg LP work through early 2025 appears in cited public papers. The author co-authored coroutine I/O proposals ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4100R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r1.pdf)), WG21 governance analyses ([P4183R0](https://isocpp.org/files/papers/P4183R0.pdf), [P4184R0](https://isocpp.org/files/papers/P4184R0.pdf)), and contract-checking papers ([P4306R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4306r1.pdf), [P4318R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4318r1.pdf), [P4334R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4334r0.pdf)). The author also co-authored [P2469R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2021/p2469r0.pdf) defending the Networking TS in 2021 and built Boost.Beast on Boost.Asio's completion-token model; after C++20 coroutines shipped, the author agreed with retiring the pre-coroutine Networking TS.
+The author is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio). The C++ Alliance employs Mungo Gill, whose earlier Bloomberg LP work through early 2025 appears in cited public papers.
 
-Source checks cover only Bloomberg's public GitHub repositories fetched in November and December 2026: `426e7581` in `bloomberg/bde`, `7e382028` in `bloomberg/bde-tools`, `a03bd7b4` in `bloomberg/bde_verify`, `2a547cbc` in `bloomberg/ntf-core`, and `129f3536` in `bloomberg/blazingmq`. Internal Bloomberg figures come solely from published WG21 papers and public talks, and National Body mirror-committee discussions remain private.
+The author co-authored coroutine I/O proposals ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4100R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4100r1.pdf)) and contract-checking papers ([P4306R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4306r1.pdf), [P4318R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4318r1.pdf), [P4334R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4334r0.pdf)). The author also co-authored [P2469R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2021/p2469r0.pdf) defending the Networking TS in 2021 and built Boost.Beast on Boost.Asio's completion-token model; after C++20 coroutines shipped, the author agreed with retiring the pre-coroutine Networking TS.
 
-The author used AI-assisted tooling to check repository line anchors, verify ISO and WG21 texts on December 5, 2026, and edit the prose.
+One limitation of this analysis is that internal Bloomberg figures come solely from published WG21 papers and public talks, and National Body mirror-committee discussions remain private.
+
+This paper accompanies [P4183R0](https://isocpp.org/files/papers/P4183R0.pdf) and [P4184R0](https://isocpp.org/files/papers/P4184R0.pdf).
+
+Methodology: Source checks cover Bloomberg's public GitHub repositories fetched in November and December 2026 (`426e7581` in `bloomberg/bde`, `7e382028` in `bloomberg/bde-tools`, `a03bd7b4` in `bloomberg/bde_verify`, `2a547cbc` in `bloomberg/ntf-core`, and `129f3536` in `bloomberg/blazingmq`), and ISO and WG21 texts were verified on December 5, 2026.
+
+The author used machine-assisted drafting to verify citations and tighten prose.
 
 This paper asks for nothing.
 

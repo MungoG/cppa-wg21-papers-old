@@ -68,12 +68,16 @@ WG21 plenaries count corporate badges in the room; SC 22 ballots count sovereign
 
 The author provides information and serves at the pleasure of the committee.
 
-The author is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, and Boost.URL, along with conditionally accepted Boost.Capy and Boost.Corosio.
+The author is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio).
 
-The author co-authored [P4334R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4334r0.pdf) arguing against shipping P2900 Contracts in C++26, and authored or co-authored WG21 governance analyses in [P4130R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4130r0.pdf), [P4195R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4195r1.pdf), [P4184R0](https://isocpp.org/files/papers/P4184R0.pdf), and [P4420R0](https://isocpp.org/files/papers/P4420R0.pdf), while post-DIS governance options and observations on National Body Abstain votes appear in [P4454R0](https://isocpp.org/files/papers/P4454R0.pdf).
+The author co-authored [P4334R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4334r0.pdf) arguing against shipping P2900 Contracts in C++26, and authored or co-authored WG21 governance analyses in [P4130R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4130r0.pdf) and [P4195R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4195r1.pdf), while post-DIS governance options and observations on National Body Abstain votes appear in [P4454R0](https://isocpp.org/files/papers/P4454R0.pdf).
 
-Domestic mirror-committee procedures and deliberations are private to each National Body. This paper therefore examines unanimity-or-abstain conditionally rather than claiming why specific countries abstained in October 2026, and public tallies remain subject to the formal SC 22 secretariat report.
+One limitation of this analysis is that domestic mirror-committee procedures and deliberations are private to each National Body; this paper examines unanimity-or-abstain incentives conditionally rather than claiming why specific countries abstained in October 2026, and public tallies remain subject to the formal SC 22 secretariat report.
 
-The author used AI-assisted tooling to verify primary ISO and WG21 texts on December 5, 2026 and edit the prose.
+This paper accompanies [P4184R0](https://isocpp.org/files/papers/P4184R0.pdf) and [P4420R0](https://isocpp.org/files/papers/P4420R0.pdf).
+
+Methodology: Primary ISO Directives and WG21 texts were inspected and verified on December 5, 2026.
+
+The author used machine-assisted drafting to verify citations and tighten prose.
 
 This paper asks for nothing.

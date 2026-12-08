@@ -213,9 +213,15 @@ The authors provide information and serve at the pleasure of the committee.
 
 Vinnie Falco is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio). Klemens Morgenstern authored Boost.Process and Boost.Cobalt and authored [P3203R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p3203r0.html).
 
-The authors co-authored [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) and related papers on _ContextAwaitable_ coroutine I/O. Coroutine-native I/O and `std::execution` ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html), [P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html)) are complementary; each serves the domain where its design choices pay off.
+The authors have a professional interest in the adoption of Boost.Capy and Boost.Corosio, and coroutine-native I/O and `std::execution` ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html), [P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html)) are complementary; each serves the domain where its design choices pay off.
 
-The authors verified all linked papers, C++ working-draft references, and Capy, Corosio, and `NVIDIA/stdexec` code references on December 8, 2026, and used AI-assisted tooling for design verification and prose editing.
+One limitation of this paper is that `std::frame_cb` is prototyped in Boost.Capy as `capy::frame_cb`, while pre-frame indirect-tail-call storage and outbound stack-frame limits across compiler ABIs remain open design trade-offs rather than a shipping standard library.
+
+This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf), [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf), and [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf).
+
+Methodology: Linked papers, C++ working-draft references, and Boost.Capy, Boost.Corosio, and `NVIDIA/stdexec` code references were inspected and verified on December 8, 2026.
+
+The authors used machine-assisted drafting to verify citations and tighten prose.
 
 This paper asks for nothing.
 

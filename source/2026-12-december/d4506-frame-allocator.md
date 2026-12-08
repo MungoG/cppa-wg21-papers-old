@@ -14,15 +14,11 @@ One per-thread pointer in `<memory_resource>` lets callers customize C++20 corou
 
 In C++20, `promise_type::operator new` runs before a coroutine returns a task or connects to a receiver. Providing `get_current_frame_allocator()`, `set_current_frame_allocator()`, and `frame_allocator_guard` in `<memory_resource>` keeps coroutine signatures clean while remaining compatible with hybrid `std::allocator_arg_t` overloads and `std::execution::get_frame_allocator` adapters. Static executables and Unix shared libraries can inline this slot as a `constinit thread_local` pointer with default symbol visibility, while Windows dynamic builds can store it in one fiber-local storage index inside a shared standard-library dynamic-link library matching `std::pmr::get_default_resource()`.
 
----
-
 ## Revision History
 
 ### R0: December 2026
 
 - Initial draft evaluating standardized per-thread frame-allocator customization (`get_current_frame_allocator`, `set_current_frame_allocator`, and `frame_allocator_guard`) against `std::allocator_arg_t` on `std::execution::task` and deferred allocation on `std::execution::function`.
-
----
 
 ## 1. Introduction
 
@@ -35,8 +31,6 @@ This analysis evaluates adding `get_current_frame_allocator()`, `set_current_fra
 3. Per-thread propagation serves C++20 coroutine libraries on shipping compilers today while coexisting with explicit `std::allocator_arg_t` (`P3980R1`) and Ian Petersen's `connect()`-time `get_frame_allocator` model (`P4223R2`).
 
 This analysis assumes hosted platforms that provide C++20 coroutines, `<memory_resource>`, and per-thread storage ([P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) Section 9.1), assumes callers do not pass standard-library objects across Windows static-runtime DLLs, and assumes callers invoke launch wrappers or resume guards so per-thread state bridges only synchronous call windows.
-
----
 
 ## 2. A Three-Symbol `<memory_resource>` Interface Solves the Timing Problem
 
@@ -108,8 +102,6 @@ void promise_base::operator delete(void* ptr, std::size_t size) noexcept
 
 Between suspension points, the coroutine protocol propagates `mr` forward inside `await_context` ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Section 4.1) - an environment struct passed through two-argument `await_suspend` - and each coroutine's `initial_suspend` or `await_resume()` writes its own `await_context` allocator back into the slot so nested child coroutines and symmetric transfers stay under the active chain's allocator. Standardizing these three `<memory_resource>` primitives therefore decouples synchronous `operator new` lookup from cross-suspension state while allowing cross-thread frame destruction.
 
----
-
 ## 3. Static and Unix Builds Inline Thread-Local Storage While Windows Uses One `FlsAlloc` Slot
 
 Standard libraries implement this three-symbol interface using native per-thread or per-fiber storage with no compiler language extensions. Subsection 3.1 covers static executables and Unix shared libraries, and Subsection 3.2 covers Windows DLLs and static runtime builds.
@@ -144,8 +136,6 @@ Because STL satellite DLLs call [`DisableThreadLibraryCalls`](https://learn.micr
 - **Cost and `/MT` boundaries:** On Windows `/MD`, `get_current_frame_allocator()` and `set_current_frame_allocator()` cross a DLL import call on each set and restore, leaving those writes opaque to HALO and adding `GetLastError()` save/restore overhead on pre-24H2 releases. Cross-DLL static CRT builds (`/MT` and `/MTd`) remain out of scope because each binary image embeds its own `libcpmt.lib` copy and passing `std::pmr::memory_resource*`, `std::error_code`, or `task<T>` across `/MT` DLLs falls outside Microsoft's supported contract ([Microsoft Learn](https://learn.microsoft.com/en-us/cpp/c-runtime-library/potential-errors-passing-crt-objects-across-dll-boundaries), [`microsoft/STL#6166`](https://github.com/microsoft/STL/discussions/6166)).
 
 One `FlsAlloc` index inside a shared STL DLL therefore solves Windows `/MD` cross-library sharing with fiber safety and safe out-of-slots fallback.
-
----
 
 ## 4. Call-Time Propagation Bridges C++20 Tasks and `std::execution`
 
@@ -192,8 +182,6 @@ In [P4223R2](https://isocpp.org/files/papers/P4223R2.html), Ian Petersen targets
 
 Petersen's companion drafts [D4471R0](https://isocpp.org/files/papers/D4471R0.html), [D4481R0](https://isocpp.org/files/papers/D4481R0.html), and [D4482R0](https://isocpp.org/files/papers/D4482R0.html) outline compiler-lowered direct-style coroutines without `promise_type` or `std::coroutine_handle` (Section 6.3 of `D4471R0`), typed-error `catch` blocks without exceptions, and an `operation_handle` calling convention. In hand-written GCC 13.3 experiments, `operation_handle` cuts an inline-completing two-call cache miss from `2,484` instructions in `P4223R2` (`2,057` for a hand-written sender) to `779` instructions ([D4481R0](https://isocpp.org/files/papers/D4481R0.html) Section 3.1). Because those compiler extensions are not yet in GCC, Clang, or MSVC and apply to `std::execution::function` rather than C++20 `coroutine_handle` code, `<memory_resource>`'s slot serves C++20 coroutines today while sender-awaitable adapters bridge cleanly by reading `get_frame_allocator` into `set_current_frame_allocator()` before calling child coroutines.
 
----
-
 ## 5. Call-Time Propagation Bounds Synchronous Windows, Raw Resumption, and Unloaded Plugins
 
 Five practical limits bound per-thread `<memory_resource>` customization:
@@ -206,28 +194,24 @@ Five practical limits bound per-thread `<memory_resource>` customization:
 
 Documenting these five rules establishes the exact safety boundary for callers and library authors.
 
----
-
 ## 6. Conclusion
 
 Keeping `std::allocator_arg_t` out of C++20 coroutine signatures does not require new compiler intrinsics or core-language changes. Adding `get_current_frame_allocator()`, `set_current_frame_allocator()`, and `frame_allocator_guard` to `<memory_resource>` separates synchronous call-time `operator new` lookup from cross-suspension `await_context` storage, letting Unix shared libraries coalesce an inline variable while Windows `/MD` isolates one `FlsAlloc` index with safe fallback to the default allocator.
 
 Standard-library implementers can ship the three-symbol `<memory_resource>` surface alongside [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) for immediate C++20 coroutine library interoperation, while `std::allocator_arg_t` ([P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html)) serves explicit call sites and freestanding code, and Ian Petersen's `connect`-time deferral ([P4223R2](https://isocpp.org/files/papers/P4223R2.html), [D4471R0](https://isocpp.org/files/papers/D4471R0.html), [D4481R0](https://isocpp.org/files/papers/D4481R0.html)) provides a complementary path for `std::execution` senders and adapters bridging `get_frame_allocator`.
 
----
-
 ## Disclosure
 
 The author provides information and serves at the pleasure of the committee.
 
-The author developed and maintains [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio) and believes coroutine-native I/O is a practical foundation for networking in C++.
+The author is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio).
 
-Coroutine-native I/O and `std::execution` are complementary. Each serves the domain where its design choices pay off.
+The author believes coroutine-native I/O is a practical foundation for networking in C++ and has a professional interest in the adoption of Boost.Capy and Boost.Corosio. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
 
-The author has published Boost libraries and has a stake in the project's success.
+One limitation of this analysis is that it relies on published WG21 papers, compiler source and issue trackers (`LLVM`, `Clang`, `GCC`, Microsoft STL), and Windows and Unix linking documentation rather than a patched standard-library prototype.
 
-This analysis relies on published WG21 papers, compiler source and issue trackers (LLVM, Clang, GCC, Microsoft STL), and Windows and Unix linking documentation rather than a patched standard-library prototype.
+This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4007R4](https://isocpp.org/files/papers/P4007R4.pdf), [P4089R2](https://isocpp.org/files/papers/P4089R2.pdf), [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf), [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf), and [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf).
 
-This paper uses AI.
+The author used machine-assisted drafting to verify citations and tighten prose.
 
 This paper asks for nothing.

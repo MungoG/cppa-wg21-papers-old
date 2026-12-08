@@ -14,8 +14,6 @@ We do not need to rebuild C++ networking on `std::execution` senders because a z
 
 This paper reports findings from the [`example/execution`](https://github.com/cppalliance/corosio/tree/d9c558cec81f5baf7ee37b415b737b96a0675ad0/example/execution) interoperability suite in [Boost.Corosio](https://github.com/cppalliance/corosio) using [Boost.Capy](https://github.com/cppalliance/capy) and [`NVIDIA/stdexec`](https://github.com/NVIDIA/stdexec/tree/307b83c5689ea7c2e5b31561cdc428697705333e). A single bridge header, `corosio_exec`, builds on Capy's opaque `frame_cb` base. Sender pipelines drive Corosio sockets, acceptors, DNS resolution, timers, and timeouts with zero coroutine frames and zero heap allocations across Clang, GCC, and MSVC. One coroutine networking stack gives protocol code separate compilation, natural loops, and lossless partial reads while serving `std::execution` callers with no penalty.
 
----
-
 ## 1. Introduction
 
 [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) standardizes `std::execution` for structured concurrency and parallel compute graphs. [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) specifies the _ContextAwaitable_ protocol and coroutine-free `work` layer, and [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) documents its design rationale.
@@ -33,8 +31,6 @@ The five working socket demos in [`example/execution`](https://github.com/cppall
 | [`corosio_example_exec_demo_5`](https://github.com/cppalliance/corosio/blob/d9c558cec81f5baf7ee37b415b737b96a0675ad0/example/execution/CMakeLists.txt#L67-L69) | [Dynamic `counting_scope`](https://github.com/cppalliance/corosio/blob/d9c558cec81f5baf7ee37b415b737b96a0675ad0/example/execution/demo_5_counting_scope.md) | Runtime-sized socket scopes with [`stdexec::counting_scope`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/stdexec/__detail/__counting_scopes.hpp#L793) and `root_work_base` |
 
 All five demos compile as C++23 via [`example/execution/CMakeLists.txt`](https://github.com/cppalliance/corosio/blob/d9c558cec81f5baf7ee37b415b737b96a0675ad0/example/execution/CMakeLists.txt) and connect to `NVIDIA/stdexec` solely through [`corosio_exec.hpp`](https://github.com/cppalliance/corosio/blob/d9c558cec81f5baf7ee37b415b737b96a0675ad0/example/execution/corosio_exec.hpp).
-
----
 
 ## 2. What `corosio_exec` Is and How the Zero-Allocation Bridge Works
 
@@ -84,8 +80,6 @@ Inside [`demo_2_http_client.cpp`](https://github.com/cppalliance/corosio/blob/d9
 | `async_read_some(..., &n)` | `out_awaitable` side-channel pointer | 64 bytes | Caller reads `*out` inside `upon_error` |
 | `as_results_sender` | `results_awaitable_sender` on `set_value` | 56 bytes | Delivers `[ec, n]` together on `set_value` |
 | `capy::task<std::error_code>` | Coroutine via [`defer_awaitable`](https://github.com/cppalliance/corosio/blob/d9c558cec81f5baf7ee37b415b737b96a0675ad0/example/execution/corosio_exec.hpp#L1104) | 8 bytes | Handles `[ec, n]` internally, returns `ec` |
-
----
 
 ## 3. Real HTTP Pipelines Show Why Networking Starts With Coroutines
 
@@ -169,8 +163,6 @@ Both versions run on the same reactor, yet building networking on senders forces
 2. **Non-standard loop combinators and external state bags:** C++26 `std::execution` has no loop algorithm, so pure-sender socket code relies on [`exec::repeat_until`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/exec/repeat_until.hpp#L336) and manual state structs such as [`http_client_state`](https://github.com/cppalliance/corosio/blob/d9c558cec81f5baf7ee37b415b737b96a0675ad0/example/execution/demo_2_http_client.cpp#L148). Coroutines use standard `for(;;)` loops and frame-local variables.
 3. **Channel plumbing for partial transfers:** Pure-sender reads require `&st.chunk_read` side channels and `upon_error` recovery blocks, whereas `auto [rec, rn]` in a coroutine handles partial bytes naturally before testing `rec`.
 
----
-
 ## 4. Separate Compilation and Performance Across Three Compilers
 
 Type-erasing a sender across a `.cpp` boundary with [`exec::any_sender`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/exec/any_sender_of.hpp#L668) triggers two heap allocations once the sender and operation state outgrow their small buffers. [P4223R2](https://isocpp.org/files/papers/P4223R2.html) improves on `any_sender` with [`exec::function`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/exec/function.hpp#L329), which defers frame allocation until `connect()` and queries [`exec::get_frame_allocator`](https://github.com/NVIDIA/stdexec/blob/307b83c5689ea7c2e5b31561cdc428697705333e/include/exec/function.hpp#L57-L90) ahead of `stdexec::get_allocator`. C++26 ships only `stdexec::get_allocator`, while [P4453R1](https://isocpp.org/files/papers/P4453R1.html) added `get_scheduler_allocator` for `task`. In Capy, `std::coroutine_handle<>` already type-erases the continuation, so [`capy::executor_ref`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/executor_ref.hpp#L118) type-erases any executor in two pointers and keeps `capy::task` separately compiled with zero steady-state allocations.
@@ -216,8 +208,6 @@ The `frame_cb` bridge in `async_read_some`, the inline sender pipeline, and `cap
 
 Even with zero global allocations, per-operation erased `exec::function` stays slower than `capy::task` across all three toolchains (`1973.2` vs. `1911.8` ns/op Clang, `2214.5` vs. `2029.8` ns/op GCC, `2075.2` vs. `1970.6` ns/op MSVC). Per-batch `exec::function` also keeps `exec::repeat_until` and `&nread` side-channel plumbing inside its erased body. These timings match [D4481R0](https://isocpp.org/files/papers/D4481R0.html) Section 3.1, where `std::execution::function` executes over three times the instructions of synchronous code (2,484 vs. 732 instructions on GCC 13.3 cache misses; 2,010 vs. 589 on Clang 18.1) due to repeated moves, indirect branches, and operation-state lifetimes. By contrast, `capy::task` provides an 8-byte separately compiled boundary with natural `for` loops today.
 
----
-
 ## 5. One Reactor Queue and Parallel Compute Offload
 
 `std::execution` excels at static fan-out and parallel CPU or GPU compute offload, and [`corosio::io_context`](https://github.com/cppalliance/corosio/blob/d9c558cec81f5baf7ee37b415b737b96a0675ad0/include/boost/corosio/io_context.hpp#L249) hosts both models on one queue.
@@ -250,8 +240,6 @@ auto computed = co_await corosio_exec::await_sender(
     | ex::then([&]() noexcept { return hashes; }));
 ```
 
----
-
 ## 6. Dynamic Concurrency With `counting_scope`
 
 [`demo_5_counting_scope.cpp`](https://github.com/cppalliance/corosio/blob/d9c558cec81f5baf7ee37b415b737b96a0675ad0/example/execution/demo_5_counting_scope.cpp) compares runtime-sized socket lifetimes across both models:
@@ -268,8 +256,6 @@ co_await scope.join();
 
 [`test_root_work_counting_scope`](https://github.com/cppalliance/corosio/blob/d9c558cec81f5baf7ee37b415b737b96a0675ad0/example/execution/demo_5_counting_scope.cpp#L385) runs mixed `capy::task` socket branches and `stdexec::bulk` offloads together and cancels parked sibling sockets when a branch throws `std::runtime_error`. During abrupt `~io_context()` teardown, it unwinds two [`scope_deep_a`](https://github.com/cppalliance/corosio/blob/d9c558cec81f5baf7ee37b415b737b96a0675ad0/example/execution/demo_5_counting_scope.cpp#L375) socket stacks and the caller on `scope.join()` with zero `std::terminate`.
 
----
-
 ## 7. Why One Coroutine I/O Foundation Serves Both Worlds
 
 Building networking libraries around _ContextAwaitable_ coroutines does not shut out `std::execution`, and it avoids duplicating the networking stack:
@@ -283,23 +269,25 @@ Building networking libraries around _ContextAwaitable_ coroutines does not shut
 
 Sender users consume Corosio's sockets, resolver, acceptors, and timers today with zero extra allocations. Coroutine users keep separate compilation, lossless `[ec, n]` control flow, and fast-path parity across Clang, GCC, and MSVC.
 
----
-
 ## 8. Conclusion
 
 Five runnable socket demos across Clang, GCC, and MSVC show that coroutine-native _ContextAwaitable_ I/O gives networking libraries separate compilation, clean control flow, lossless `(ec, n)` reads, and zero-allocation fast paths without disadvantaging `std::execution`. Using `corosio_exec`'s opaque `frame_cb` bridge alongside standalone `work_node` scheduling, sender pipelines consume Corosio sockets with zero heap allocations and zero coroutine frames. At the same time, coroutines invoke parallel `std::execution` compute graphs on the same `corosio::io_context` reactor.
 
 The author does not propose standardizing networking. Instead, the minimal surface documented in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), published in the same mailing, together with the `frame_cb` design explored in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), shows how ecosystems can provide bridges and I/O runtimes without rebuilding networking around senders.
 
----
-
 ## Disclosure
 
 The author provides information and serves at the pleasure of the committee.
 
-The author developed and maintains [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio) and believes coroutine-native I/O is a practical foundation for networking in C++.
+The author is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio).
 
-Coroutine-native I/O and `std::execution` are complementary. Each serves the domain where its design choices pay off.
+The author does not propose standardizing networking, believes coroutine-native I/O is a practical foundation for networking in C++, and has a professional interest in the adoption of Boost.Capy and Boost.Corosio. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
+
+One limitation of this paper is that the socket demos and timings measure Windows Release builds (`Clang 22.1`, `GCC 16.2`, and `MSVC 14.51`) against `NVIDIA/stdexec` and `Boost.Corosio` rather than a shipping C++26 `<execution>` standard library.
+
+This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4045R0](https://isocpp.org/files/papers/P4045R0.pdf), [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf), and [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf).
+
+The author used machine-assisted drafting to verify citations and tighten prose.
 
 This paper asks for nothing.
 

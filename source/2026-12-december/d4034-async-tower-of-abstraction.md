@@ -170,15 +170,17 @@ Empirical data across fifteen programming languages shows that a composable publ
 
 The authors provide information and serve at the pleasure of the committee.
 
-Vinnie Falco is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, Boost.Capy, and Boost.Corosio.
+Vinnie Falco is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio). The C++ Alliance employs Mungo Gill.
 
 Vinnie Falco previously advocated standardizing networking, including co-authoring [P2469R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2021/p2469r0.pdf) in 2021 in defense of the Networking TS ([ISO/IEC TS 19216:2018](https://www.iso.org/standard/64030.html)). Based on the empirical record in this report, the authors no longer believe networking belongs in the C++ standard and consider WG21's decision to reject the Networking TS for inclusion in ISO/IEC 14882 to have been correct. Although SC 22 rejected WG21's February 2025 withdrawal proposal ([N5007](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/n5007.pdf)) in September 2025 because some National Bodies viewed withdrawing it without a standard replacement as premature - leaving ISO/IEC TS 19216:2018 live - the cross-language evidence indicates that networking belongs in the ecosystem rather than in the International Standard.
 
-One limitation of this study is that snapshots from the historical package tracker `modulecounts.com` could not be re-verified from live endpoints during November 2026 verification and were excluded from primary claims, while C++ library reuse outside `vcpkg` and `Conan Center` occurs in private monorepos and direct source builds not captured by public registries.
+One limitation of this study is that snapshots from the historical package tracker `modulecounts.com` could not be re-verified from live endpoints and were excluded from primary claims, while C++ library reuse outside `vcpkg` and `Conan Center` occurs in private monorepos and direct source builds not captured by public registries.
 
-This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf).
+This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) and [P4045R0](https://isocpp.org/files/papers/P4045R0.pdf).
 
-The authors used AI-assisted tooling to gather, verify, and structure the empirical tables and prose in this report.
+Methodology: Public developer surveys, package registry records, and WG21 documents were inspected and verified on November 29, 2026.
+
+The authors used machine-assisted drafting to verify citations and tighten prose.
 
 This paper asks for nothing.
 

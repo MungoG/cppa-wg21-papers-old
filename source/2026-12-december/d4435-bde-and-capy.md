@@ -14,8 +14,6 @@ Existing C++17 callback codebases can adopt C++20 coroutines one component at a 
 
 This paper documents four integration demos in [`example/bde`](https://github.com/cppalliance/capy/tree/f32b0d1b5642bf663a7a382fed45a93feb31d70c/example/bde) of [Boost.Capy](https://github.com/cppalliance/capy). The suite builds and links against real [bloomberg/bde](https://github.com/bloomberg/bde/tree/7d743cd1d70232273714194b0f050e59a2e407b2) libraries using [bloomberg/bde-tools](https://github.com/bloomberg/bde-tools). Each demo runs active checks that stay enabled even when `NDEBUG` is defined.
 
----
-
 ## 1. Introduction
 
 [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) specifies the _ContextAwaitable_ protocol and the coroutine-free `work` layer, and [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) documents its design rationale. Large deployed codebases such as Bloomberg's Basic Development Environment (BDE) face four constraints when adopting C++20 coroutines alongside [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) `std::execution`:
@@ -28,8 +26,6 @@ This paper documents four integration demos in [`example/bde`](https://github.co
 | Callbacks, coroutines, and senders must share one queue | [P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html) | [`Executor::post(work_item&&)`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/concept/executor.hpp#L186) and `work_queue` | [Demo 4](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/example/bde/demo_4_sender_coexistence.md) |
 
 The four demos link real [`bsl`](https://github.com/bloomberg/bde/tree/7d743cd1d70232273714194b0f050e59a2e407b2/groups/bsl), `bslma`, [`bslmt`](https://github.com/bloomberg/bde/tree/7d743cd1d70232273714194b0f050e59a2e407b2/groups/bsl/bslmt), `bdlma`, and [`bdlmt`](https://github.com/bloomberg/bde/tree/7d743cd1d70232273714194b0f050e59a2e407b2/groups/bdl/bdlmt) packages while using in-memory [`capy::test::stream`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/test/stream.hpp#L74) pairs instead of OS sockets.
-
----
 
 ## 2. Physical Separation and the C++17 Boundary
 
@@ -73,8 +69,6 @@ Demo 1 tests both directions across this C++17/C++20 link boundary using [`<bslm
 2. **C++20 coroutines running on `bdlmt::ThreadPool`:** [`bdlmt_pool_executor`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/example/bde/bde_legacy_tu.hpp#L184) satisfies [`capy::Executor`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/concept/executor.hpp#L172) over `BloombergLP::bdlmt::ThreadPool`. Because `bsl::function<void()>` requires copyable targets while `work_item` is move-only, [`bdlmt_pool_executor::post`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/example/bde/bde_legacy_tu.cpp#L155) allocates `std::allocate_shared<capy::work_item>` from `ctx_->alloc_` before moving `w`. If `allocate_shared` or [`enqueueJob`](https://github.com/bloomberg/bde/blob/7d743cd1d70232273714194b0f050e59a2e407b2/groups/bdl/bdlmt/bdlmt_threadpool.h#L666) throws, the catch block restores `w = std::move(*holder)` to preserve the strong exception guarantee.
 
 When [`bdlmt_pool_context::stop()`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/example/bde/bde_legacy_tu.cpp#L149) calls [`bdlmt::ThreadPool::shutdown()`](https://github.com/bloomberg/bde/blob/7d743cd1d70232273714194b0f050e59a2e407b2/groups/bdl/bdlmt/bdlmt_threadpool.cpp#L646-L661), BDE pops and destroys unexecuted jobs from [`d_queue`](https://github.com/bloomberg/bde/blob/7d743cd1d70232273714194b0f050e59a2e407b2/groups/bdl/bdlmt/bdlmt_threadpool.h#L432) before joining worker threads. Destroying the `shared_ptr` calls [`~work_item()`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/work.hpp#L126), which calls [`reset()`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/work.hpp#L147) and unwinds a queued [`parked_coro`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/example/bde/demo_1_cxx17_work_queue.cpp#L118) chain so [`~unwind_probe()`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/example/bde/demo_1_cxx17_work_queue.cpp#L104) runs and unblocks the gated worker thread with zero deadlock. Both Part 1a and Part 1b verify [`ta.numBlocksInUse()`](https://github.com/bloomberg/bde/blob/7d743cd1d70232273714194b0f050e59a2e407b2/groups/bsl/bslma/bslma_testallocator.h#L724) `== 0` and [`ta.numAllocations()`](https://github.com/bloomberg/bde/blob/7d743cd1d70232273714194b0f050e59a2e407b2/groups/bsl/bslma/bslma_testallocator.h#L720) `==` [`ta.numDeallocations()`](https://github.com/bloomberg/bde/blob/7d743cd1d70232273714194b0f050e59a2e407b2/groups/bsl/bslma/bslma_testallocator.h#L756).
-
----
 
 ## 3. Keeping Callback Callers Unchanged Over Stream I/O
 
@@ -144,8 +138,6 @@ Demo 2 verifies three cases with `bslma::TestAllocator`, [`capy::test::make_stre
 - **Exhaustive fault injection:** [`capy::test::fuse::armed`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/test/fuse.hpp#L463) injects failures at every `read_some` and [`write_some`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/test/stream.hpp#L496) suspension point on both error-code and exception paths. Every pass ends with `numBlocksInUse() == 0`.
 - **Abrupt teardown:** Destroying [`loop_context`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/example/bde/demo_2_callback_bridge.cpp#L67) while `echo_step` is suspended runs `on_abandon()`. That destroys `aw_`, frees `async_callback_op`, and invokes `on_cancel` without calling `on_reply`.
 
----
-
 ## 4. Arena Control and Root-Downward Teardown
 
 In [N3916](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2014/n3916.pdf), Bloomberg introduced `std::pmr::memory_resource` so containers select memory strategies at runtime without encoding the allocator in the static type. Because `BloombergLP::bslma::Allocator` derives from `std::pmr::memory_resource`, every existing BDE arena works with Capy with zero adapter code.
@@ -193,8 +185,6 @@ Destroying `loop_context` invokes [`~loop_context()`](https://github.com/cppalli
 
 No completion callback runs, and `bslma::TestAllocator` records `numBlocksInUse() == 0`.
 
----
-
 ## 5. Coexistence with `std::execution` Senders
 
 Organizations rarely run a single asynchronous model across all teams. Some teams maintain BDE callbacks, some adopt C++20 coroutines for byte-oriented I/O, and others adopt `std::execution` senders for parallel compute graphs.
@@ -214,8 +204,6 @@ In abrupt teardown, [`queue_context`](https://github.com/cppalliance/capy/blob/f
 
 Queueing, chain ownership, environment propagation, and completion policy are separate axes. Senders, BDE callbacks, and coroutines coexist in one queue without forcing any team to rewrite existing code.
 
----
-
 ## 6. Tradeoffs and Simplifications
 
 The `example/bde` suite uses real BDE allocators and `bdlmt::ThreadPool`, while keeping three test helpers local so the suite builds without external reactor or sender dependencies:
@@ -233,8 +221,6 @@ Scope boundaries remain explicit:
 - `capy::task<T>` does not express compile-time static sender work graphs or heterogeneous GPU pipelines; `std::execution` serves that domain directly.
 - `<boost/capy/ex/work.hpp>` compiles under C++17 with no `<coroutine>` or `frame_cb` dependency. Codebases still compiled strictly under C++03 must place a C++17 wrapper or `extern "C"` boundary between C++03 translation units and `work.hpp`.
 
----
-
 ## 7. Conclusion
 
 The four demos in `example/bde` compile and link against real Bloomberg BDE packages and verify four properties together:
@@ -244,14 +230,18 @@ The four demos in `example/bde` compile and link against real Bloomberg BDE pack
 3. Existing `bslma` and `bdlma` allocators govern every coroutine frame directly as `std::pmr::memory_resource`, `task<T>` stays one pointer in size, and shutdown unwinds suspended chains cleanly from root to leaf.
 4. `std::execution` senders, BDE callbacks, and C++20 coroutines run and tear down side-by-side in one execution queue with zero leaked blocks in `bslma::TestAllocator`.
 
----
-
 ## Disclosure
 
 The author provides information and serves at the pleasure of the committee.
 
-The author developed and maintains [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio) and believes coroutine-native I/O is a practical foundation for networking in C++.
+The author is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio).
 
-Coroutine-native I/O and `std::execution` are complementary. Each serves the domain where its design choices pay off.
+The author believes coroutine-native I/O is a practical foundation for networking in C++ and has a professional interest in the adoption of Boost.Capy and Boost.Corosio. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
+
+One limitation of this paper is that the `example/bde` demos link real Bloomberg BDE allocators and `bdlmt::ThreadPool`, while substituting in-memory `capy::test::stream` pairs, a local `loop_context`, and `mini_exec` hooks in place of OS sockets, `ntf-core`, and external `stdexec`.
+
+This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf), [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf), and [P4506R0](https://isocpp.org/files/papers/P4506R0.pdf).
+
+The author used machine-assisted drafting to verify citations and tighten prose.
 
 This paper asks for nothing.

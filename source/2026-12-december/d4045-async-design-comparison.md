@@ -343,18 +343,16 @@ Testing a five-layer protocol stack shows the cost of coupling coroutine tasks t
 
 The author provides information and serves at the pleasure of the committee.
 
-The author is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, Boost.Capy, and Boost.Corosio.
+The author is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio).
 
-This paper is an informational report evaluating C++26 `std::execution::task` against fourteen peer languages, multi-layer protocol requirements, and measured C++20 coroutine implementations.
+This paper evaluates C++26 `std::execution::task` against fourteen peer languages, multi-layer protocol requirements, and measured C++20 coroutine implementations, and the author has a professional interest in the adoption of Boost.Capy and Boost.Corosio. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off, and competing or complementary approaches in WG21 include [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) `std::execution`, [P3149R11](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3149r11.html) `async_scope`, [P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html) `std::execution::task`, and [P4223R2](https://isocpp.org/files/papers/P4223R2.html) `std::execution::function`.
 
-Competing and complementary approaches exist in WG21, including [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) `std::execution`, [P3149R11](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3149r11.html) `async_scope`, [P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html) `std::execution::task`, and [P4223R2](https://isocpp.org/files/papers/P4223R2.html) `std::execution::function`.
-
-One limitation of this comparison is that developer-experience summaries condense public survey reports into brief qualitative portraits. The pure-sender socket snippet also uses a hypothetical stream sender because C++26 includes no standard networking library.
+One limitation of this comparison is that developer-experience summaries condense public survey reports into brief qualitative portraits, and the pure-sender socket snippet uses a hypothetical stream sender because C++26 includes no standard networking library.
 
 This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4014R3](https://isocpp.org/files/papers/P4014R3.pdf), [P4034R0](https://isocpp.org/files/papers/P4034R0.pdf), [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf), [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf), [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf), and [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf).
 
 Methodology: Official language specifications, standard-library documentation, public developer surveys, open-source repositories, and published and draft WG21 papers were inspected and verified on December 7, 2026.
 
-The author used AI-assisted tooling to gather, verify, and structure the examples, citations, and prose in this report.
+The author used machine-assisted drafting to verify citations and tighten prose.
 
 This paper asks for nothing.

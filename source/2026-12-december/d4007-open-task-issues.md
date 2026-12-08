@@ -15,8 +15,6 @@ Shipping `std::execution::task` in C++26 makes five design rules permanent in AB
 
 Committee fixes from Kona through B&uacute;zios resolved most early bugs in `std::execution::task` and left promise internals easy to update later. Five remaining choices sit in public templates, protocol signatures, or C++26 syntax rules that cannot change after publication without breaking existing code or compiled binaries. Three of these choices - movable tasks, void-returning completion callbacks, and keeping `co_yield` for errors - rest on explicit committee rationales with limited side effects. The other two - putting an open `Environment` parameter in the return type and requiring `std::allocator_arg` in coroutine parameter lists - split return types across libraries and force manual allocator forwarding onto callers.
 
----
-
 ## Revision History
 
 ### R4: December 2026
@@ -43,8 +41,6 @@ Committee fixes from Kona through B&uacute;zios resolved most early bugs in `std
 
 * Published original structural gap analysis as [P4007R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4007r0.pdf), "Senders and Coroutines".
 
----
-
 ## 1. Introduction
 
 This analysis identifies the design rules in `std::execution::task` ([P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html)) that become permanent in Application Binary Interface (ABI) or public APIs when C++26 ships. It checks the C++ working draft at [`cplusplus/draft` commit `b43bf1d2`](https://github.com/cplusplus/draft/blob/b43bf1d20967edad7773e2cb6b5f0a47a4624f09/source/exec.tex) together with B&uacute;zios 2026-11 LWG Motion 1 ([P4453R1](https://isocpp.org/files/papers/P4453R1.html), tracked in [`cplusplus/draft#9400`](https://github.com/cplusplus/draft/issues/9400) and [`PR #9416`](https://github.com/cplusplus/draft/pull/9416)).
@@ -60,8 +56,6 @@ Five remaining issues sit outside `promise_type` internals in public template ty
 | Legacy `co_yield with_error` | Committee rationale | C++26 `yield_value` callers | [P3950R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3950r1.pdf), [P4282R3](https://isocpp.org/files/papers/P4282R3.pdf) |
 | `Environment` template parameter | Severe issue | Return types and mangled ABI | [P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html), [P4089R2](https://isocpp.org/files/papers/P4089R2.pdf) |
 | Call-site `allocator_arg` timing | Severe issue | Public coroutine signatures | [P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html), [P4453R1](https://isocpp.org/files/papers/P4453R1.html), [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf), [P4223R2](https://isocpp.org/files/papers/P4223R2.html) |
-
----
 
 ## 2. Remaining Issues With an Explicit Committee Rationale
 
@@ -87,8 +81,6 @@ Because [N5050](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/n5050.p
 
 At B&uacute;zios in November 2026, SG1 unanimously forwarded Robert Leahy's [P4282R3](https://isocpp.org/files/papers/P4282R3.pdf) (`4-3-1-0-0`, [`cplusplus/papers#2828`](https://github.com/cplusplus/papers/issues/2828), prototyped at R1 in [`NVIDIA/stdexec#2154`](https://github.com/NVIDIA/stdexec/pull/2154)) to LEWG for C++29, adding `return_value(with_error<E>)`, `return_value(with_stopped)`, and `yield_value(with_stopped)`. C++26 leaves a narrow compatibility requirement: Standard libraries must retain `yield_value(with_error<E>)` indefinitely so C++26 code keeps compiling, `P4282R3` disables `return_value(with_error<E>)` whenever `T` is constructible from `with_error<E>` (keeping `co_yield` necessary in that case), and `Environment::error_types` remains required for non-`exception_ptr` errors.
 
----
-
 ## 3. Severe Permanent Issues
 
 Two design choices in `std::execution::task` build incompatible types or extra arguments directly into public function signatures, so library authors cannot remove them after C++26 ships without breaking callers.
@@ -113,27 +105,27 @@ Because the frame allocator passed via `std::allocator_arg` is discarded after `
 
 At B&uacute;zios, SG1 gave unanimous `5-4-0-0-0` direction consent (`"including: doing nothing special about domain transformations"`, [`cplusplus/papers#2785`](https://github.com/cplusplus/papers/issues/2785)) to Ian Petersen's [P4223R2](https://isocpp.org/files/papers/P4223R2.html), which introduces `std::execution::function` and `get_frame_allocator` to allocate activation frames at `connect()` time without `allocator_arg_t` signature pollution. Shipping C++26 therefore locks call-site `allocator_arg` forwarding into `task` signatures even as `std::execution` moves toward `connect()`-time frame allocation for type-erased wrappers. Per-thread propagation ([P4506R0](https://isocpp.org/files/papers/P4506R0.pdf)) still reads the allocator at call time and adds Windows Fiber-Local Storage (`FlsAlloc`) satellite-DLL constraints, whereas adding `connect()`-time frame injection to `task` itself after C++26 requires either a core-language change ([D4471R0](https://isocpp.org/files/papers/D4471R0.html), [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf)) or breaking C++26 `task` signatures.
 
----
-
 ## Conclusion
 
 When C++26 ships, five design rules in `std::execution::task` become permanent in ABI or public APIs. Three of them - movable `task` handles, `void` sender completion and `start()` signatures, and retaining `yield_value(with_error<E>)` - reflect deliberate committee decisions whose side effects are limited or addressable with additive C++29 features. The other two cause lasting problems across libraries: placing an open `Environment` parameter in `task<T, Environment>` breaks return-type compatibility between independent libraries, and requiring `std::allocator_arg` at call sites forces manual allocator forwarding down coroutine chains even as `std::execution` adopts `connect()`-time frame allocation. Separating settled choices from these two severe issues lets LEWG, LWG, and C++29 authors (`P4089R2`, `P4223R2`, `P4282R3`, `P2583R4`, and `P4506R0`) target compatibility bridges without reopening promise internals.
-
----
 
 ## Disclosure
 
 The authors provide information and serve at the pleasure of the committee.
 
-Vinnie Falco is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Capy](https://github.com/cppalliance/capy), and [Corosio](https://github.com/cppalliance/corosio). The C++ Alliance employs Mungo Gill, who co-authored earlier revisions of this work.
+Vinnie Falco is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio). The C++ Alliance employs Mungo Gill.
 
-The authors developed [P4007R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4007r0.pdf), [P2583R4](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p2583r4.pdf), [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4089R2](https://isocpp.org/files/papers/P4089R2.pdf), [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf), and [P4506R0](https://isocpp.org/files/papers/P4506R0.pdf). Coroutine-native I/O and `std::execution` are complementary. Each serves the domain where its design choices pay off.
+The authors believe coroutine-native I/O is a practical foundation for networking in C++ and have a professional interest in the adoption of Boost.Capy and Boost.Corosio. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
 
-One limitation of this analysis is that private national body ballot files and member-only straw-poll uploads are excluded; only public `open-std.org`, `isocpp.org`, `cplusplus.github.io`, and GitHub records inspected on December 8, 2026 are cited. The authors used AI-assisted tooling to verify working-draft wording, issue statuses, and URLs, and to tighten prose.
+One limitation of this analysis is that private national body ballot files and member-only straw-poll uploads are excluded; only public `open-std.org`, `isocpp.org`, `cplusplus.github.io`, and GitHub records are cited.
+
+This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4089R2](https://isocpp.org/files/papers/P4089R2.pdf), [P4506R0](https://isocpp.org/files/papers/P4506R0.pdf), [P4007R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4007r0.pdf), [P2583R4](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p2583r4.pdf), and [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf).
+
+Methodology: Working-draft wording, issue statuses, and public repository records were inspected and verified on December 8, 2026.
+
+The authors used machine-assisted drafting to verify citations and tighten prose.
 
 This paper asks for nothing.
-
----
 
 ## Acknowledgments
 

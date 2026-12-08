@@ -18,8 +18,6 @@ If we lean into coroutines with an open mind, we get everything. We get clean, n
 
 The _ContextAwaitable_ protocol delivers three things at every suspension point: an executor, a stop token, and a frame allocator. A coroutine-free `work_item` and `work_queue` layer lets coroutine chains (`coro_chain`), native I/O operations, senders, and callbacks share one executor interface and clean up safely on shutdown. Everything in this paper comes from a complete implementation in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio), illustrated by the self-contained [Compiler Explorer](https://godbolt.org/z/zWeKs3nhf) example.
 
----
-
 ## Revision History
 
 ### R4: December 2026
@@ -47,13 +45,9 @@ The _ContextAwaitable_ protocol delivers three things at every suspension point:
 
 * Initial version.
 
----
-
 ## 1. Introduction
 
 The model is implemented in [Capy](https://github.com/cppalliance/capy) (protocol) and [Corosio](https://github.com/cppalliance/corosio) (networking). It complements `std::execution` ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html)): Each serves the domain where its design pays off, and a coroutine-free `work` layer lets coroutines, senders, and callback-driven frameworks (such as Boost.Asio and BDE) share one execution surface.
-
----
 
 ## 2. What We Get
 
@@ -76,8 +70,6 @@ The model provides:
 The coroutine-free `work` types (`work_node`, `work_item`, `work_queue`) have no `<coroutine>` dependency and compile in strict C++17 translation units independently of `frame_cb`. Non-coroutine code can post callbacks, native reactor operations, and sender operation states through the exact same `Executor::post(work_item&&)` used by coroutines.
 
 This protocol is a companion to [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) `std::execution`. [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) compares four alternatives - sender/receiver, Boost.Asio completion handlers, pure coroutine libraries, and ecosystem-only conventions - and explains why a shared standard vocabulary is needed.
-
----
 
 ## 3. What Coroutines Need
 
@@ -149,8 +141,6 @@ Every coroutine has a frame. In Capy's allocation benchmark ([`bench/allocation.
 | Apple clang | `std::allocator` |   3565.49 |       - |
 
 The protocol provides a customizable default allocator, propagates it automatically to every child frame, keeps function signatures clean, and lets a subtask switch allocators when needed.
-
----
 
 ## 4. The _ContextAwaitable_ Protocol
 
@@ -411,8 +401,6 @@ concept ContextRunnable =
      });
 ```
 
----
-
 ## 5. _ContextAwaitable_ Is Structured Concurrency
 
 C++20 coroutines split ownership and resumption into opposite directions. In a suspended chain `root -> a -> b -> c`, frame ownership points downward (`root` owns `a`, `a` owns `b`, `b` owns `c`), while the reactor or executor queue holds leaf `c` at the bottom. Calling `c.destroy()` directly on that leaf is a trap: It frees `c` alone, leaks `b` and `a`, skips their local RAII destructors, and causes a double-free if `root` later destroys. Unwinding must start from `root` so destructors run innermost-first (`c`, then `b`, then `a`).
@@ -434,8 +422,6 @@ auto result = co_await when_any(std::move(racers));
 
 Fire-and-forget `run_async(ex)(task())` is only the synchronous `main()` boundary (like `sync_wait`; see [P4035R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r1.pdf)). Dynamic structured concurrency primitives such as `counting_scope` build directly on `root_work_base`, `coro_chain`, `await_context`, and `Executor::post(work_item&&)` - with zero trampoline coroutine frames, automatic `stop_token` propagation, and root-downward unwinding on shutdown, detailed in [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) Section 7.3.
 
----
-
 ## 6. Why Not `std::execution::as_awaitable`?
 
 `std::execution` provides `std::execution::as_awaitable` to wrap a sender as an awaitable. Under type erasure, returning a sender requires heap-allocating the type-erased operation state on `connect` whenever it has no small-buffer optimization (SBO) or exceeds the SBO threshold (measured in [Capy's benchmarks](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/doc/modules/ROOT/pages/benchmarks.adoc)):
@@ -450,8 +436,6 @@ Fire-and-forget `run_async(ex)(task())` is only the synchronous `main()` boundar
 [P4090R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4090r1.pdf) analyzes this type-erasure allocation cost, and [P4091R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4091r1.pdf) explains why sender three-channel completion conflicts with compound I/O results such as `(error_code, size_t)`. Meanwhile, type erasure through `executor_ref` keeps `task<T>` at one template parameter and supports separate compilation and ABI stability (see [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) Section 6.2).
 
 This model also fits beneath TAPS-shaped networking APIs such as [P3482R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3482r1.html), providing the coroutine execution layer without competing with the API surface.
-
----
 
 ## 7. One Operation Type Satisfies Both Protocols - Senders and Callbacks
 
@@ -506,25 +490,27 @@ The separate coroutine-free `work` layer serves callback-driven codebases such a
 - **Mixed queues (`work_node`, `work_item`, `work_queue`):** Arena-allocated callbacks using a `std::pmr::memory_resource`, such as BDE's `bslma::Allocator`, and [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) `schedule` operation states derive from standalone `work_node` and enter `Executor::post(work_item&&)` and `work_queue` alongside `coro_chain` objects. Precompiled C++17 translation units stay free of `<coroutine>` and pointer-tagging.
 - **Asio and BDE bridges:** `coro_chain` and `work_item` provide `operator()()`, so `asio::post(ioc, std::move(chain))` submits and cleans up chains directly. In the reverse direction, callback bridges (such as BDE's `demo_2_callback_bridge`) derive from `root_work_base` to await any _ContextAwaitable_ without allocating a trampoline frame, while Asio `AsyncReadStream` or `AsyncWriteStream` adapters can launch via `run_async` or derive from `root_work_base`.
 
----
-
 ## 8. Conclusion
 
 The _ContextAwaitable_ protocol and the `work_item` / `coro_chain` execution layer give C++ a minimal, shared coroutine execution model. At every suspension point, `await_context` delivers executor affinity, cancellation via `std::stop_token`, and frame allocator propagation. Two-argument `await_suspend` catches protocol mismatches at compile time, and `coro_chain` / `work_item` RAII guarantees safe root-downward teardown.
 
 With this shared foundation, C++ gains an interoperable layer for coroutine-native I/O, TAPS-shaped networking ([P3482R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3482r1.html)), `std::execution` sender pipelines ([P4092R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4092r1.pdf), [P4093R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4093r1.pdf)), and existing callback-driven systems. Without a shared protocol, each framework stays isolated behind incompatible task and executor types.
 
----
-
 ## Disclosure
 
-The author provides information and serves at the pleasure of the committee.
+The authors provide information and serve at the pleasure of the committee.
 
-Falco and Gerbino developed and maintain [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio) and believe coroutine-native I/O is a practical foundation for networking in C++. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
+Vinnie Falco is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, Boost.URL, [Boost.Capy](https://github.com/cppalliance/capy), and [Boost.Corosio](https://github.com/cppalliance/corosio). Falco and Steve Gerbino developed and maintain Boost.Capy and Boost.Corosio. The C++ Alliance employs Mungo Gill.
+
+The authors believe coroutine-native I/O is a practical foundation for networking in C++ and have a professional interest in the adoption of Boost.Capy and Boost.Corosio. Coroutine-native I/O and `std::execution` ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html)) are complementary; each serves the domain where its design choices pay off.
+
+One limitation of this paper is that implementation experience and allocation measurements come from Boost.Capy, Boost.Corosio, and the linked Compiler Explorer prototype rather than a shipping standard-library implementation.
+
+This paper accompanies [P4034R0](https://isocpp.org/files/papers/P4034R0.pdf), [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf), [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf), [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf), and [P4506R0](https://isocpp.org/files/papers/P4506R0.pdf).
+
+The authors used machine-assisted drafting to verify citations and tighten prose.
 
 This paper asks for nothing.
-
----
 
 ## Acknowledgments
 
