@@ -1066,7 +1066,7 @@ task<void> affine_demo() {
 
 Scheduler affinity means the programmer can reason about execution context the same way they reason about synchronous code - each line runs on the same context as the line before it. The `affine` insertion is invisible. The rescheduling happens only when necessary - if the sender already completes on the correct scheduler, `affine` skips the transition.
 
-Note one structural limit at the sender boundary: Because sender `start` and completion functions return `void`, C++20 symmetric transfer cannot cross a sender `await_transform` boundary. [P3801R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3801r0.html) documents that awaiting inline-completing senders in a loop grows the call stack, and Croydon declined [P2583R4](https://isocpp.org/files/papers/P2583R4.pdf) for C++26.
+Note one structural limit at the sender boundary: Because sender `start` and completion functions return `void`, C++20 symmetric transfer cannot cross an arbitrary sender `await_transform` boundary. [P3801R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3801r0.html) documents that awaiting inline-completing senders in a loop grows the call stack, and Croydon declined US 246-373 for C++26, leaving [P2583R4](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p2583r4.pdf) for C++29.
 
 ### 11.6 Allocator Support
 
