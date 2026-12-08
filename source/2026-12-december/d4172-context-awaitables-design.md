@@ -24,13 +24,14 @@ Read P4003R4 first for the vocabulary and protocol; read this paper when you nee
 
 ### R2: December 2026
 
-* Aligned protocol names with Capy: `_IoAwaitable_` to `_ContextAwaitable_`, `_IoRunnable_` to `_ContextRunnable_`, `io_env` to `await_context`, `io_awaitable_promise_base` to `context_awaitable_promise_base`, and `get_cached_frame_allocator` / `set_cached_frame_allocator` to `get_current_frame_allocator` / `set_current_frame_allocator`.
+* Aligned protocol names with Capy: _IoAwaitable_ to _ContextAwaitable_, _IoRunnable_ to _ContextRunnable_, `io_env` to `await_context`, `io_awaitable_promise_base` to `context_awaitable_promise_base`, and `get_cached_frame_allocator` / `set_cached_frame_allocator` to `get_current_frame_allocator` / `set_current_frame_allocator`.
 * Replaced `continuation` in Section 5.3 with the unified `work` and `chain` layer (`work_node`, `work_item`, `work_queue`, `coro_chain`, `chain_state`, `root_promise_base`, `root_work_base`), decoupled standalone C++17 `work_node` from opaque `frame_cb` ([P4126R2](https://isocpp.org/files/papers/P4126R2.pdf)), documented `safe_resume` in non-coroutine `root_work_base` bridges, and updated _Executor_ to `dispatch(coro_chain&&)` and `post(work_item&&)`.
+* Updated `counting_scope`, `any_read_stream`, and `context_awaitable_promise_base` listings to match Capy, and expanded Section 11.3 domain coverage with Corosio file I/O, local sockets, WolfSSL, and signals.
 * Moved Disclosure to the end, removed References, replaced footnote citations with inline links, and compressed prose for ESL readers.
 
 ### R1: May 2026 (pre-Brno mailing)
 
-* Corrected P4003 section cross-references, expanded Section 6.3.1 (The Recycling Pattern), and noted `exec::function` in stdexec.
+* Corrected [P4003R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4003r3.pdf) section cross-references, expanded Section 6.3.1 (The Recycling Pattern), and noted `exec::function` in stdexec.
 
 ### R0: April 2026 (post-Croydon mailing)
 
@@ -91,7 +92,7 @@ Different domains need different task types (return policies, error handling, cu
 
 ### 3.3 I/O Library Authors
 
-I/O library authors write leaf awaitables (`socket.read_some()`, `timer.wait()`, `dns::resolve()`). These are plain structs, not coroutines. In `await_suspend(h, env)`, they read `env->executor` and `env->stop_token`, park the coroutine with `env->park(h)` to obtain a `coro_chain`, submit the OS operation, and return `std::noop_coroutine()`.
+I/O library authors write leaf awaitables (`tcp_socket::read_some()`, `corosio::delay()`, `resolver::resolve()`). These are plain structs, not coroutines. In `await_suspend(h, env)`, they read `env->executor` and `env->stop_token`. If `stop_token` is already requested or a speculative non-blocking operation completes immediately, they return `h` (or dispatch inline); otherwise they park the coroutine with `env->park(h)` to obtain a `coro_chain`, submit the OS operation, and return `std::noop_coroutine()`.
 
 ### 3.4 Skill Boundaries
 
@@ -167,7 +168,7 @@ concept ContextAwaitable =
     };
 ```
 
-Because C++20 compilers call one-argument `await_suspend(coroutine_handle<>)`, `context_awaitable_promise_base::await_transform` wraps each _ContextAwaitable_ in a `context_awaiter` that forwards `p_->environment()` as the second argument.
+Because C++20 compilers call one-argument `await_suspend(coroutine_handle<>)`, `context_awaitable_promise_base::transform_awaitable` wraps each _ContextAwaitable_ in a `context_awaiter` that forwards `p_->environment()` as the second argument and restores `frame_allocator` in `await_resume()`.
 
 *Why not template on the promise type:* Standard `await_suspend(coroutine_handle<Promise>)` compiles silently when promise and awaitable belong to incompatible async models, causing runtime bugs. Two-argument `await_suspend(h, env)` makes model mismatches fail at compile time. (See [P4094R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4094r1.pdf) Section 6 on keeping protocol boundaries explicit.)
 
@@ -178,7 +179,7 @@ std::coroutine_handle<> dispatch(coro_chain&& c) const;
 void post(work_item&& w) const;
 ```
 
-*Why two operations:* `dispatch` resumes a `coro_chain` inline via symmetric transfer when the caller is already on the executor's context (returning `c.release_handle()`), avoiding stack growth ([P2583R4](https://isocpp.org/files/papers/P2583R4.pdf)). `post` always defers, preventing deadlocks when called while holding a lock.
+*Why two operations:* `dispatch` resumes a `coro_chain` inline via symmetric transfer when the caller is already on the executor's context (returning `c.release_handle()`), avoiding stack growth ([P2583R4](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p2583r4.pdf)). `post` always defers, preventing deadlocks when called while holding a lock.
 
 *Why `Executor` has seven requirements:* Earlier executor efforts ([P0443R14](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p0443r14.html), [P1738R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1738r0.pdf), [P1791R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1791r0.html)) struggled with broad concept hierarchies. Every requirement in _Executor_ is load-bearing:
 
@@ -203,7 +204,7 @@ When a `coro_chain` is destroyed without resuming, `~work_item()` triggers `chai
 
 ### 5.4 `std::stop_token`
 
-Stop tokens flow forward from the launch site to the I/O object (`CancelIoEx`, `IORING_OP_ASYNC_CANCEL`, `close()`). Cancellation is cooperative: The OS operation finishes with an error code and the coroutine always resumes to clean up normally, avoiding the dual-path complexity analyzed in [P4096R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4096r1.pdf) and [P3409R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p3409r0.html) (following [P2175R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p2175r0.html)).
+Stop tokens flow forward from the launch site to the I/O object (`CancelIoEx` on IOCP, `IORING_OP_ASYNC_CANCEL` on `io_uring`, or atomic descriptor-slot cancellation on `epoll` / `kqueue` without closing the descriptor). Cancellation is cooperative: The OS operation finishes with an error code and the coroutine always resumes to clean up normally, avoiding the dual-path complexity analyzed in [P4096R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4096r1.pdf) and [P3409R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p3409r0.html) (following [P2175R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p2175r0.html)).
 
 ### 5.5 `execution_context`
 
@@ -219,7 +220,7 @@ Launch functions cannot `co_await`, so they need `handle()`, `exception()`, `rel
 
 ### 6.2 `executor_ref`
 
-`executor_ref` type-erases any _Executor_ in two pointers (`dispatch(coro_chain&&)` and `post(work_item&&)`). Because I/O coroutines already allocate frames whose lifetimes depend on external events (preventing HALO, see [P2477R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2477r3.html)), type-erasing the executor keeps `task<T>` at one template parameter (avoiding `task<T, E>` in [N5014](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/n5014.pdf) and [P4089R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r1.pdf)), enables separate compilation, and preserves ABI stability (unlike full-template stacks discussed in [N4046](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2014/n4046.pdf) and [P4099R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4099r1.pdf)).
+`executor_ref` type-erases any _Executor_ in two pointers (the target executor pointer and a static vtable pointer). Because I/O coroutines already allocate frames whose lifetimes depend on external events (preventing HALO, see [P2477R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2477r3.html)), type-erasing the executor keeps `task<T>` at one template parameter (avoiding `task<T, E>` in [N5014](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/n5014.pdf) and [P4089R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r1.pdf)), enables separate compilation, and preserves ABI stability (unlike full-template stacks discussed in [N4046](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2014/n4046.pdf) and [P4099R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4099r1.pdf)).
 
 ### 6.3 `memory_resource`
 
@@ -300,10 +301,12 @@ class counting_scope
             try {
                 ex_ref.post(std::move(c));
             } catch (...) {
-                std::ignore = c.release();
+                auto* s = scope_;
+                auto* mr = mr_;
+                std::ignore = c.release_handle();
                 task_.reset();
-                std::pmr::polymorphic_allocator<>(mr_).delete_object(this);
-                scope_->count_.fetch_sub(1, std::memory_order_relaxed);
+                std::pmr::polymorphic_allocator<>(mr).delete_object(this);
+                s->count_.fetch_sub(1, std::memory_order_relaxed);
                 throw;
             }
         }
@@ -366,9 +369,10 @@ public:
     {
         auto* mr = get_current_frame_allocator();
         if (!mr)
-            mr = std::pmr::new_delete_resource();
+            mr = std::pmr::get_default_resource();
         auto* b = std::pmr::polymorphic_allocator<>(mr)
-            .new_object<branch<Ex, Task>>(this, mr, std::move(ex), std::move(t));
+            .new_object<branch<Ex, Task>>(
+                this, mr, std::move(ex), std::move(t));
         count_.fetch_add(1, std::memory_order_relaxed);
         b->start();
         spawned_.store(true, std::memory_order_release);
@@ -409,10 +413,10 @@ public:
 
 This design relies directly on the `work` and `chain` primitives:
 
-- **Zero trampoline coroutine frames:** `branch` derives from `root_work_base<branch<Task>>`. Calling `bind_chain` obtains `root_h` from `frame_cb::handle()` and passes it directly as the task's continuation, while `branch` allocates from the thread-local `frame_allocator`.
+- **Zero trampoline coroutine frames:** `branch` derives from `root_work_base<branch<Ex, Task>>` and stores `Ex` by value so `ex_ref` stays valid across deferred `post`. Calling `bind_chain` obtains `root_h` from `frame_cb::handle()` and passes it directly as the task's continuation, while `branch` allocates from the thread-local `frame_allocator`.
 - **Automatic stop propagation:** Every branch receives `stop_.get_token()` in `await_context`. The first unhandled exception stores `ep_` and calls `stop_.request_stop()` to cancel sibling branches.
 - **Abandonment safety:** If an executor shuts down while a branch is suspended, `~work_item()` calls `branch::on_abandon()`, which resets `task_` (unwinding `c -> b -> a` innermost-first while `chain_` and `env_` are live) and sets `lost_ = true`. When the last branch finishes, `j.reset()` unwinds the coroutine awaiting `scope.join()` from its root.
-- **Race-free accounting:** `count_` starts at `1` for `join()`, `spawned_` records committed work, and `join()` parks `joiner_` before its `acq_rel` decrement. Unused scopes destroy cleanly, throwing `ex.post` cleans up `branch` and rolls back `count_`, and destroying a scope after `spawn()` without awaiting `join()` calls `std::terminate()` even if all branches have already finished.
+- **Race-free accounting:** `count_` starts at `1` for `join()`, `spawned_` records committed work, and `join()` parks `joiner_` before its `acq_rel` decrement. Unused scopes destroy cleanly, throwing `ex_ref.post` cleans up `branch` and rolls back `count_`, and destroying a scope after `spawn()` without awaiting `join()` calls `std::terminate()` even if all branches have already finished.
 
 ---
 
@@ -422,7 +426,7 @@ This design relies directly on the `work` and `chain` primitives:
 
 ### 8.1 The Parameter List (`allocator_arg_t`)
 
-Passing `std::allocator_arg_t` works everywhere, including freestanding targets without TLS, and remains supported. However, requiring it on every handler forces every caller and `co_await` expression in an application to forward the allocator manually.
+Passing `std::allocator_arg_t` to a custom promise `operator new` works everywhere, including freestanding targets without TLS. However, requiring it on every handler forces every caller and `co_await` expression in an application to forward the allocator manually; `context_awaitable_promise_base` therefore uses the out-of-band accessor instead.
 
 ### 8.2 Out-of-Band Propagation
 
@@ -483,19 +487,19 @@ No executor, allocator, or stop-token parameters clutter business logic, and `ex
 
 - **Consuming senders from coroutines:** [P4092R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4092r1.pdf) specifies `await_sender` to `co_await` a sender and return to the I/O executor.
 - **Consuming awaitables from senders:** [P4093R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4093r1.pdf) specifies `as_sender`, and `awaitable_sender_base` in [Capy's `awaitable-sender` example](https://github.com/cppalliance/capy/tree/f32b0d1b5642bf663a7a382fed45a93feb31d70c/example/awaitable-sender) lets one operation type satisfy both _ContextAwaitable_ and `std::execution::sender`.
-- **Zero-frame bridges via `root_work_base` and `work_node`:** [`root_work_base`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/root_promise_base.hpp#L246) derives privately from opaque [`frame_cb`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/frame_cb.hpp#L91), binds callbacks via [`frame_cb_target`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/frame_cb.hpp#L72), and obtains its handle from `frame_cb::handle()` as explored in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf). Both P2300 sender operation states and callback frameworks such as [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) and Bloomberg BDE, detailed in [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf), drive any `ContextAwaitable` with zero trampoline frames and call `safe_resume` on returned handles. In the other direction, `coro_chain::operator()()` submits directly to `asio::post`, while standalone `work_node` callbacks share `work_queue` and `Executor::post(work_item&&)` without touching `<coroutine>`.
+- **Zero-frame bridges via `root_work_base` and `work_node`:** [`root_work_base`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/root_promise_base.hpp#L246) derives privately from opaque [`frame_cb`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/frame_cb.hpp#L91), binds callbacks via [`frame_cb_target`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/frame_cb.hpp#L72), and obtains its handle from `frame_cb::handle()` as explored in [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf). Both [P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html) sender operation states and callback frameworks such as [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) and Bloomberg BDE, detailed in [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf), drive any _ContextAwaitable_ with zero trampoline frames and call `safe_resume` on returned handles. In the other direction, `coro_chain::operator()()` submits directly to `asio::post`, while standalone `work_node` callbacks share `work_queue` and `Executor::post(work_item&&)` without touching `<coroutine>`.
 
 Historical executor analysis across [P0443R14](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p0443r14.html), [P1525R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2019/p1525r0.pdf), [P2464R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2021/p2464r0.html), and [P2453R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2453r0.html) is recorded in [P4094R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4094r1.pdf), [P4095R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4095r1.pdf), [P4096R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4096r1.pdf), [P4097R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4097r1.pdf), and [P4098R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4098r1.pdf).
 
 ---
 
-## 11. Evidence and Accountability ([D4133R0](https://isocpp.org/files/papers/D4133R0.pdf))
+## 11. Evidence and Accountability ([P4133R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4133r0.pdf))
 
 This design was built bottom-up in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio); each facility was added only when real workloads required it.
 
 ### 11.1 Alternative and Complementary Designs
 
-- **Sender/receiver ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html)):** Strong for DAGs and heterogeneous compute; less suited to byte-oriented I/O coroutines because `task<T, E>` adds a second template parameter and lacks built-in frame-allocator propagation (see [P4007R3](https://isocpp.org/files/papers/P4007R3.pdf) and [P4014R3](https://isocpp.org/files/papers/P4014R3.pdf)). Notably, `exec::function` in stdexec ([NVIDIA/stdexec#2040](https://github.com/NVIDIA/stdexec/pull/2040)) independently adopted a `get_frame_allocator` query inspired by Capy's recycling allocator.
+- **Sender/receiver ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html)):** Strong for DAGs and heterogeneous compute; less suited to byte-oriented I/O coroutines because `task<T, E>` adds a second template parameter and lacks built-in frame-allocator propagation (see [P4007R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4007r3.pdf) and [P4014R3](https://isocpp.org/files/papers/P4014R3.pdf)). Notably, `exec::function` in stdexec ([NVIDIA/stdexec#2040](https://github.com/NVIDIA/stdexec/pull/2040)) independently adopted a `get_frame_allocator` query inspired by Capy's recycling allocator.
 - **[Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) completion handlers:** Mature and widely deployed, but lacks standard frame-allocator propagation.
 - **Pure coroutine libraries (`cppcoro`, `libcoro`):** Simple, but mutually incompatible without a shared protocol.
 - **Do nothing:** Twenty years without a standard waist produced isolated ecosystems (Section 2).
@@ -513,12 +517,15 @@ This design was built bottom-up in [Capy](https://github.com/cppalliance/capy) a
 
 | Domain | Implementation | Platform coverage |
 |---|---|---|
-| TCP/UDP sockets | [Corosio](https://github.com/cppalliance/corosio) | Linux (`epoll`, `io_uring`), Windows (IOCP), macOS (`kqueue`) |
-| TLS | [Corosio](https://github.com/cppalliance/corosio) | All supported platforms via OpenSSL |
+| TCP/UDP sockets | [Corosio](https://github.com/cppalliance/corosio) | Linux (`epoll`, `io_uring`), Windows (IOCP), macOS/BSD (`kqueue`), portable (`select`) |
+| Local sockets (IPC) | [Corosio](https://github.com/cppalliance/corosio) | `AF_UNIX` stream on all supported platforms; `AF_UNIX` datagram on POSIX; native stream descriptors and Windows handles |
+| File I/O | [Corosio](https://github.com/cppalliance/corosio) | Sequential and random-access: Linux (`io_uring`), Windows (IOCP), POSIX thread-pool (`preadv`/`pwritev`) |
+| TLS | [Corosio](https://github.com/cppalliance/corosio) | All supported platforms via OpenSSL and WolfSSL |
 | DNS resolution | [Corosio](https://github.com/cppalliance/corosio) | All supported platforms |
 | Timers | [Corosio](https://github.com/cppalliance/corosio) | All supported platforms |
+| Signals | [Corosio](https://github.com/cppalliance/corosio) | All supported platforms (`sigaction` on POSIX, CRT `signal` on Windows) |
 
-[P4125R1](https://isocpp.org/files/papers/P4125R1.pdf) reports a derivatives exchange porting from Asio callbacks to coroutine-native I/O with this protocol.
+[P4125R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4125r1.pdf) reports a derivatives exchange porting from Asio callbacks to coroutine-native I/O with this protocol.
 
 ### 11.4 Post-Adoption Metrics and Retrospective
 
@@ -528,7 +535,7 @@ Success criteria: at least two standard library implementations within two relea
 
 | # | Prediction | Criterion | Revisit |
 |---|---|---|---|
-| 1 | Sufficient for byte-oriented I/O | File I/O, database I/O, and IPC succeed without protocol changes | +3 years |
+| 1 | Sufficient for byte-oriented I/O | Database drivers, serial/device I/O, and RPC stacks succeed without protocol changes (file I/O and local-socket IPC validated in Corosio) | +3 years |
 | 2 | Out-of-band allocator stays within 10% | Benchmarks on libstdc++, libc++, MSVC STL | +2 releases |
 | 3 | Two-call launch syntax is acceptable | >60% of surveyed developers find it transparent or acceptable | +3 years |
 | 4 | `executor_ref` vtable cost <5% of I/O | Representative microbenchmarks across platforms | +2 releases |
@@ -554,11 +561,12 @@ Spawning one thread per connection fails at scale (the [C10K problem](https://ww
 Early async APIs used callbacks ("callback hell"). C++20 coroutines restore sequential control flow:
 
 ```cpp
-task<> handle_connection(socket sock)
+task<> handle_connection(tcp_socket sock)
 {
     char buf[1024];
     for (;;) {
-        auto [ec, n] = co_await sock.read_some(buf);
+        auto [ec, n] = co_await sock.read_some(
+            mutable_buffer(buf, sizeof(buf)));
         if (ec)
             co_return;
         co_await process_data(buf, n);
@@ -566,7 +574,7 @@ task<> handle_connection(socket sock)
 }
 ```
 
-Inside this model, an `executor` controls where work runs (`dispatch` inline vs `post` deferred), a `strand` serializes handlers without locks, and `std::stop_token` propagates cooperative cancellation down to the OS primitive. [Corosio](https://github.com/cppalliance/corosio) implements these pieces in production code.
+Inside this model, an `executor` controls where work runs (`dispatch` inline vs `post` deferred), a `strand` serializes handlers without locks, and `std::stop_token` propagates cooperative cancellation down to the OS primitive. [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio) implement these pieces in production code.
 
 \newpage
 
@@ -578,13 +586,28 @@ This excerpt from Capy's [`any_read_stream.hpp`](https://github.com/cppalliance/
 class any_read_stream
 {
     struct vtable;
-    template<ReadStream S> struct vtable_for_impl;
+    template<ReadStream S, int Mode = 0>
+    struct vtable_for_impl;
 
     void* stream_ = nullptr;
     vtable const* vt_ = nullptr;
     void* cached_awaitable_ = nullptr;
-    void* storage_ = nullptr;
-    bool awaitable_active_ = false;
+    bool* active_owner_ = nullptr;
+
+    static bool& disowned_active() noexcept
+    {
+        static bool dummy = false;
+        return dummy;
+    }
+
+    void disown() noexcept
+    {
+        if (active_owner_)
+        {
+            *active_owner_ = false;
+            active_owner_ = &disowned_active();
+        }
+    }
 
 public:
     ~any_read_stream();
@@ -596,9 +619,9 @@ public:
         : stream_(std::exchange(other.stream_, nullptr))
         , vt_(std::exchange(other.vt_, nullptr))
         , cached_awaitable_(std::exchange(other.cached_awaitable_, nullptr))
-        , storage_(std::exchange(other.storage_, nullptr))
-        , awaitable_active_(std::exchange(other.awaitable_active_, false))
     {
+        other.disown();
+        active_owner_ = std::exchange(other.active_owner_, nullptr);
     }
 
     any_read_stream& operator=(any_read_stream&& other) noexcept;
@@ -624,11 +647,11 @@ struct any_read_stream::vtable
     bool (*await_ready)(void*);
     std::coroutine_handle<> (*await_suspend)(
         void*, std::coroutine_handle<>, await_context const*);
-    io_result<std::size_t> (*await_resume)(void*);
+    results<std::size_t> (*await_resume)(void*);
     void (*destroy_awaitable)(void*) noexcept;
     std::size_t awaitable_size;
     std::size_t awaitable_align;
-    void (*destroy)(void*) noexcept;
+    void (*release)(void* stream, void* cached_awaitable) noexcept;
 };
 ```
 
@@ -639,6 +662,33 @@ struct any_read_stream::vtable
 Framework authors (Section 3.2) can inherit [`context_awaitable_promise_base`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/context_awaitable_promise_base.hpp#L116) to implement _ContextRunnable_ promise types:
 
 ```cpp
+inline constexpr std::size_t frame_alignment =
+    static_cast<std::size_t>(__STDCPP_DEFAULT_NEW_ALIGNMENT__) >
+        alignof(std::max_align_t)
+    ? static_cast<std::size_t>(__STDCPP_DEFAULT_NEW_ALIGNMENT__)
+    : alignof(std::max_align_t);
+
+template<ContextAwaitable A, class P>
+struct context_awaiter
+{
+    A a_;
+    P* p_;
+
+    bool await_ready() noexcept { return a_.await_ready(); }
+
+    template<class Promise>
+    auto await_suspend(std::coroutine_handle<Promise> h) noexcept
+    {
+        return a_.await_suspend(h, p_->environment());
+    }
+
+    decltype(auto) await_resume()
+    {
+        set_current_frame_allocator(p_->environment()->frame_allocator);
+        return a_.await_resume();
+    }
+};
+
 template<typename Derived>
 class context_awaitable_promise_base
 {
@@ -650,22 +700,27 @@ public:
     {
         auto* mr = get_current_frame_allocator();
         if (!mr)
-            mr = std::pmr::new_delete_resource();
+            mr = std::pmr::get_default_resource();
         auto total = size + sizeof(std::pmr::memory_resource*);
-        void* raw = mr->allocate(total, alignof(std::max_align_t));
+        void* raw = mr->allocate(total, frame_alignment);
         std::memcpy(static_cast<char*>(raw) + size, &mr, sizeof(mr));
         return raw;
     }
 
     static void operator delete(void* ptr, std::size_t size) noexcept
     {
+        if (!ptr)
+            return;
         std::pmr::memory_resource* mr;
         std::memcpy(&mr, static_cast<char*>(ptr) + size, sizeof(mr));
         auto total = size + sizeof(std::pmr::memory_resource*);
-        mr->deallocate(ptr, total, alignof(std::max_align_t));
+        mr->deallocate(ptr, total, frame_alignment);
     }
 
-    void set_continuation(std::coroutine_handle<> cont) noexcept { cont_ = cont; }
+    void set_continuation(std::coroutine_handle<> cont) noexcept
+    {
+        cont_ = cont;
+    }
 
     std::coroutine_handle<> continuation() const noexcept
     {
@@ -678,11 +733,16 @@ public:
     template<typename A>
     decltype(auto) transform_awaitable(A&& a)
     {
-        return std::forward<A>(a);
+        if constexpr (ContextAwaitable<std::decay_t<A>>)
+            return context_awaiter<
+                std::decay_t<A>, context_awaitable_promise_base>{
+                    std::forward<A>(a), this};
+        else
+            return std::forward<A>(a);
     }
 
     template<typename T>
-    auto await_transform(T&& t)
+    decltype(auto) await_transform(T&& t)
     {
         using Tag = std::decay_t<T>;
         if constexpr (std::is_same_v<Tag, this_coro::environment_tag>)
@@ -692,13 +752,59 @@ public:
                 await_context const* env_;
                 bool await_ready() const noexcept { return true; }
                 void await_suspend(std::coroutine_handle<>) const noexcept {}
-                await_context const* await_resume() const noexcept { return env_; }
+                await_context const* await_resume() const noexcept
+                {
+                    return env_;
+                }
             };
             return awaiter{env_};
         }
+        else if constexpr (std::is_same_v<Tag, this_coro::executor_tag>)
+        {
+            struct awaiter
+            {
+                executor_ref executor_;
+                bool await_ready() const noexcept { return true; }
+                void await_suspend(std::coroutine_handle<>) const noexcept {}
+                executor_ref await_resume() const noexcept
+                {
+                    return executor_;
+                }
+            };
+            return awaiter{env_->executor};
+        }
+        else if constexpr (std::is_same_v<Tag, this_coro::stop_token_tag>)
+        {
+            struct awaiter
+            {
+                std::stop_token token_;
+                bool await_ready() const noexcept { return true; }
+                void await_suspend(std::coroutine_handle<>) const noexcept {}
+                std::stop_token await_resume() const noexcept
+                {
+                    return token_;
+                }
+            };
+            return awaiter{env_->stop_token};
+        }
+        else if constexpr (std::is_same_v<Tag, this_coro::frame_allocator_tag>)
+        {
+            struct awaiter
+            {
+                std::pmr::memory_resource* frame_allocator_;
+                bool await_ready() const noexcept { return true; }
+                void await_suspend(std::coroutine_handle<>) const noexcept {}
+                std::pmr::memory_resource* await_resume() const noexcept
+                {
+                    return frame_allocator_;
+                }
+            };
+            return awaiter{env_->frame_allocator};
+        }
         else
         {
-            return static_cast<Derived*>(this)->transform_awaitable(std::forward<T>(t));
+            return static_cast<Derived*>(this)->transform_awaitable(
+                std::forward<T>(t));
         }
     }
 };

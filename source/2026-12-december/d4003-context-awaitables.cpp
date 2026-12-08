@@ -14,9 +14,12 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <memory_resource>
+#include <new>
 #include <optional>
 #include <stop_token>
+#include <system_error>
 #include <tuple>
 #include <type_traits>
 #include <typeinfo>
@@ -34,11 +37,24 @@ class coro_chain;
 // ============================================================
 
 namespace detail {
+
+inline constexpr std::size_t frame_alignment =
+    static_cast<std::size_t>(__STDCPP_DEFAULT_NEW_ALIGNMENT__) >
+        alignof(std::max_align_t)
+    ? static_cast<std::size_t>(__STDCPP_DEFAULT_NEW_ALIGNMENT__)
+    : alignof(std::max_align_t);
+
+#if defined(_MSC_VER) && !defined(__clang__)
+__declspec(noinline)
+#elif defined(__GNUC__) && (!defined(__clang__) || __clang_major__ < 16)
+__attribute__((noinline))
+#endif
 inline std::pmr::memory_resource*& tls_frame_allocator() noexcept
 {
     static thread_local std::pmr::memory_resource* mr = nullptr;
     return mr;
 }
+
 } // namespace detail
 
 inline std::pmr::memory_resource*
@@ -53,14 +69,6 @@ set_current_frame_allocator(std::pmr::memory_resource* mr) noexcept
     detail::tls_frame_allocator() = mr;
 }
 
-inline void
-safe_resume(std::coroutine_handle<> h) noexcept
-{
-    auto* saved = get_current_frame_allocator();
-    h.resume();
-    set_current_frame_allocator(saved);
-}
-
 // ============================================================
 // execution_context (minimal for demo)
 // ============================================================
@@ -71,7 +79,7 @@ class execution_context
 
 public:
     execution_context() = default;
-    virtual ~execution_context() = default;
+    ~execution_context() = default;
 
     execution_context(execution_context const&) = delete;
     execution_context& operator=(execution_context const&) = delete;
@@ -333,6 +341,15 @@ public:
 // coro_chain - RAII handle for suspended coroutine chains
 // ============================================================
 
+inline void
+safe_resume(std::coroutine_handle<> h) noexcept
+{
+    auto*& slot = detail::tls_frame_allocator();
+    auto* const saved = slot;
+    h.resume();
+    slot = saved;
+}
+
 class [[nodiscard]] coro_chain : public work_item
 {
     friend class chain_state;
@@ -374,7 +391,7 @@ public:
 };
 
 // ============================================================
-// Executor concept & executor_ref
+// Executor & ExecutionContext concepts & executor_ref
 // ============================================================
 
 template<class E>
@@ -394,6 +411,15 @@ concept Executor =
         { ce.post(std::move(w)) };
     };
 
+template<class X>
+concept ExecutionContext =
+    std::derived_from<X, execution_context> &&
+    requires(X& x) {
+        typename X::executor_type;
+        requires Executor<typename X::executor_type>;
+        { x.get_executor() } noexcept -> std::same_as<typename X::executor_type>;
+    };
+
 namespace detail {
 
 struct executor_vtable
@@ -404,7 +430,7 @@ struct executor_vtable
     void (*post)(void const*, work_item&&);
     std::coroutine_handle<> (*dispatch)(void const*, coro_chain&&);
     bool (*equals)(void const*, void const*) noexcept;
-    void const* (*type_id)() noexcept;
+    std::type_info const* type_id;
 };
 
 template<class Ex>
@@ -427,9 +453,7 @@ inline constexpr executor_vtable vtable_for = {
     [](void const* a, void const* b) noexcept -> bool {
         return *static_cast<Ex const*>(a) == *static_cast<Ex const*>(b);
     },
-    []() noexcept -> void const* {
-        return &typeid(Ex);
-    },
+    &typeid(Ex),
 };
 
 } // namespace detail
@@ -445,7 +469,7 @@ public:
     executor_ref& operator=(executor_ref const&) = default;
 
     template<class Ex>
-        requires (!std::same_as<std::decay_t<Ex>, executor_ref>)
+        requires (!std::same_as<std::decay_t<Ex>, executor_ref> && Executor<Ex>)
     executor_ref(Ex const& ex) noexcept
         : ex_(&ex)
         , vt_(&detail::vtable_for<Ex>)
@@ -472,7 +496,11 @@ public:
     {
         if (ex_ == other.ex_)
             return true;
-        if (vt_ != other.vt_)
+        if (vt_ == other.vt_)
+            return vt_->equals(ex_, other.ex_);
+        if (!vt_ || !other.vt_)
+            return false;
+        if (*vt_->type_id != *other.vt_->type_id)
             return false;
         return vt_->equals(ex_, other.ex_);
     }
@@ -481,8 +509,7 @@ public:
         requires (!std::same_as<std::decay_t<E>, executor_ref>)
     E const* target() const noexcept
     {
-        if (!ex_) return nullptr;
-        if (vt_->type_id() == &typeid(E))
+        if (vt_ && *vt_->type_id == typeid(E))
             return static_cast<E const*>(ex_);
         return nullptr;
     }
@@ -491,12 +518,13 @@ public:
         requires (!std::same_as<std::decay_t<E>, executor_ref>)
     E* target() noexcept
     {
-        if (!ex_) return nullptr;
-        if (vt_->type_id() == &typeid(E))
+        if (vt_ && *vt_->type_id == typeid(E))
             return const_cast<E*>(static_cast<E const*>(ex_));
         return nullptr;
     }
 };
+
+static_assert(Executor<executor_ref>);
 
 // ============================================================
 // chain_state & coro_chain inline methods
@@ -733,8 +761,58 @@ concept ContextRunnable =
      });
 
 // ============================================================
-// context_awaitable_promise_base & root_work_base CRTP mixins
+// context_awaiter, context_awaitable_promise_base, root_promise_base, root_work_base
 // ============================================================
+
+namespace detail {
+
+template<typename Awaitable>
+std::coroutine_handle<> call_await_suspend(
+    Awaitable* a,
+    std::coroutine_handle<> h,
+    await_context const* env)
+{
+    using R = decltype(a->await_suspend(h, env));
+    if constexpr (std::is_void_v<R>)
+    {
+        a->await_suspend(h, env);
+        return std::noop_coroutine();
+    }
+    else if constexpr (std::is_same_v<R, bool>)
+    {
+        if (a->await_suspend(h, env))
+            return std::noop_coroutine();
+        return h;
+    }
+    else
+    {
+        return a->await_suspend(h, env);
+    }
+}
+
+} // namespace detail
+
+template<ContextAwaitable A, class P>
+struct context_awaiter
+{
+    A a_;
+    P* p_;
+
+    bool await_ready() noexcept { return a_.await_ready(); }
+
+    template<class Promise>
+    auto await_suspend(std::coroutine_handle<Promise> h)
+        noexcept(noexcept(a_.await_suspend(h, p_->environment())))
+    {
+        return a_.await_suspend(h, p_->environment());
+    }
+
+    decltype(auto) await_resume()
+    {
+        set_current_frame_allocator(p_->environment()->frame_allocator);
+        return a_.await_resume();
+    }
+};
 
 template<typename Derived>
 class context_awaitable_promise_base
@@ -747,20 +825,22 @@ public:
     {
         auto* mr = get_current_frame_allocator();
         if (!mr)
-            mr = std::pmr::new_delete_resource();
+            mr = std::pmr::get_default_resource();
 
         auto total = size + sizeof(std::pmr::memory_resource*);
-        void* raw = mr->allocate(total, alignof(std::max_align_t));
+        void* raw = mr->allocate(total, detail::frame_alignment);
         std::memcpy(static_cast<char*>(raw) + size, &mr, sizeof(mr));
         return raw;
     }
 
     static void operator delete(void* ptr, std::size_t size) noexcept
     {
+        if (!ptr)
+            return;
         std::pmr::memory_resource* mr;
         std::memcpy(&mr, static_cast<char*>(ptr) + size, sizeof(mr));
         auto total = size + sizeof(std::pmr::memory_resource*);
-        mr->deallocate(ptr, total, alignof(std::max_align_t));
+        mr->deallocate(ptr, total, detail::frame_alignment);
     }
 
     void set_continuation(std::coroutine_handle<> cont) noexcept { cont_ = cont; }
@@ -776,11 +856,16 @@ public:
     template<typename A>
     decltype(auto) transform_awaitable(A&& a)
     {
-        return std::forward<A>(a);
+        if constexpr (ContextAwaitable<std::decay_t<A>>)
+            return context_awaiter<
+                std::decay_t<A>, context_awaitable_promise_base>{
+                    std::forward<A>(a), this};
+        else
+            return std::forward<A>(a);
     }
 
     template<typename T>
-    auto await_transform(T&& t)
+    decltype(auto) await_transform(T&& t)
     {
         using Tag = std::decay_t<T>;
 
@@ -831,6 +916,102 @@ public:
         else
         {
             return static_cast<Derived*>(this)->transform_awaitable(std::forward<T>(t));
+        }
+    }
+};
+
+namespace detail {
+
+template<class Decayed, class PromiseBase>
+struct root_awaiter
+{
+    context_awaiter<Decayed, PromiseBase> inner_;
+    PromiseBase* p_;
+
+    bool await_ready() noexcept { return inner_.await_ready(); }
+
+    template<class Promise>
+    auto await_suspend(std::coroutine_handle<Promise> h)
+        noexcept(noexcept(inner_.await_suspend(h)))
+    {
+        return inner_.await_suspend(h);
+    }
+
+    auto await_resume()
+    {
+        using R = decltype(inner_.await_resume());
+        bool const unwinding = p_->chain_unwound();
+        if constexpr (std::is_void_v<R>)
+        {
+            if (unwinding)
+            {
+                set_current_frame_allocator(p_->environment()->frame_allocator);
+                return false;
+            }
+            inner_.await_resume();
+            return true;
+        }
+        else if constexpr (std::is_lvalue_reference_v<R>)
+        {
+            using Ref = std::reference_wrapper<std::remove_reference_t<R>>;
+            if (unwinding)
+            {
+                set_current_frame_allocator(p_->environment()->frame_allocator);
+                return std::optional<Ref>();
+            }
+            return std::optional<Ref>(inner_.await_resume());
+        }
+        else
+        {
+            using V = std::remove_cvref_t<R>;
+            if (unwinding)
+            {
+                set_current_frame_allocator(p_->environment()->frame_allocator);
+                return std::optional<V>();
+            }
+            return std::optional<V>(inner_.await_resume());
+        }
+    }
+};
+
+} // namespace detail
+
+template<typename Derived>
+class root_promise_base : public context_awaitable_promise_base<Derived>
+{
+protected:
+    chain_state chain_;
+    await_context env_;
+
+public:
+    void bind_chain(
+        std::coroutine_handle<Derived> self,
+        executor_ref ex,
+        std::stop_token st = {},
+        std::pmr::memory_resource* alloc = nullptr) noexcept
+    {
+        env_ = await_context{ex, std::move(st), alloc, &chain_};
+        chain_.bind(self, env_.executor, alloc);
+        this->set_environment(&env_);
+    }
+
+    bool chain_unwound() const noexcept { return chain_.abandoned(); }
+    chain_state& state() noexcept { return chain_; }
+
+    template<typename A>
+    decltype(auto) transform_awaitable(A&& a)
+    {
+        using Decayed = std::decay_t<A>;
+        if constexpr (ContextAwaitable<Decayed>)
+        {
+            return detail::root_awaiter<Decayed, root_promise_base>{
+                context_awaiter<Decayed, root_promise_base>{
+                    std::forward<A>(a), this},
+                this};
+        }
+        else
+        {
+            return std::forward<A>(a);
         }
     }
 };
@@ -889,14 +1070,21 @@ template<typename T>
 struct task_return_base
 {
     std::optional<T> result_;
-    void return_value(T value) { result_ = std::move(value); }
+
+    template<typename U = T>
+        requires std::convertible_to<U, T>
+    void return_value(U&& value) noexcept(std::is_nothrow_constructible_v<T, U>)
+    {
+        result_.emplace(std::forward<U>(value));
+    }
+
     T&& result() noexcept { return std::move(*result_); }
 };
 
 template<>
 struct task_return_base<void>
 {
-    void return_void() {}
+    void return_void() noexcept {}
 };
 
 } // namespace detail
@@ -904,6 +1092,11 @@ struct task_return_base<void>
 template<typename T = void>
 struct [[nodiscard]] task
 {
+    static_assert(
+        std::is_void_v<T> ||
+            (std::is_object_v<T> && !std::is_const_v<T> && !std::is_volatile_v<T>),
+        "task<T> requires T to be void or a cv-unqualified object type");
+
     struct promise_type
         : context_awaitable_promise_base<promise_type>
         , detail::task_return_base<T>
@@ -912,7 +1105,7 @@ struct [[nodiscard]] task
 
         std::exception_ptr exception() const noexcept { return ep_; }
 
-        task get_return_object()
+        task get_return_object() noexcept
         {
             return task{std::coroutine_handle<promise_type>::from_promise(*this)};
         }
@@ -947,38 +1140,14 @@ struct [[nodiscard]] task
             return awaiter{this};
         }
 
-        void unhandled_exception() { ep_ = std::current_exception(); }
-
-        template<class Awaitable>
-        struct transform_awaiter
-        {
-            std::decay_t<Awaitable> a_;
-            promise_type* p_;
-
-            bool await_ready() noexcept { return a_.await_ready(); }
-
-            decltype(auto) await_resume()
-            {
-                set_current_frame_allocator(p_->environment()->frame_allocator);
-                return a_.await_resume();
-            }
-
-            template<class Promise>
-            auto await_suspend(std::coroutine_handle<Promise> h)
-                noexcept(noexcept(a_.await_suspend(h, p_->environment())))
-            {
-                return a_.await_suspend(h, p_->environment());
-            }
-        };
+        void unhandled_exception() noexcept { ep_ = std::current_exception(); }
 
         template<class Awaitable>
         auto transform_awaitable(Awaitable&& a)
         {
             using A = std::decay_t<Awaitable>;
-            if constexpr (ContextAwaitable<A>)
-                return transform_awaiter<Awaitable>{std::forward<Awaitable>(a), this};
-            else
-                static_assert(sizeof(A) == 0, "requires ContextAwaitable");
+            static_assert(ContextAwaitable<A>, "requires ContextAwaitable");
+            return context_awaiter<A, promise_type>{std::forward<Awaitable>(a), this};
         }
     };
 
@@ -1000,7 +1169,9 @@ struct [[nodiscard]] task
             return std::move(*h_.promise().result_);
     }
 
-    std::coroutine_handle<> await_suspend(std::coroutine_handle<> cont, await_context const* env)
+    std::coroutine_handle<> await_suspend(
+        std::coroutine_handle<> cont,
+        await_context const* env) noexcept
     {
         h_.promise().set_continuation(cont);
         h_.promise().set_environment(env);
@@ -1022,15 +1193,16 @@ struct [[nodiscard]] task
     {
         if (this != &other)
         {
+            auto const next = std::exchange(other.h_, nullptr);
             if (h_)
                 h_.destroy();
-            h_ = std::exchange(other.h_, nullptr);
+            h_ = next;
         }
         return *this;
     }
 
 private:
-    explicit task(std::coroutine_handle<promise_type> h)
+    explicit task(std::coroutine_handle<promise_type> h) noexcept
         : h_(h)
     {
     }
@@ -1046,68 +1218,160 @@ static_assert(ContextAwaitable<task<>>);
 static_assert(ContextRunnable<task<>>);
 
 // ============================================================
-// inline_executor - trivial synchronous executor for demo
+// loop_context - single-threaded work_queue event loop for demo
 // ============================================================
 
-struct inline_context : execution_context
+class loop_context : public execution_context
 {
-    void stop() noexcept { shutdown(); }
+    work_queue queue_;
+    bool running_ = false;
+
+public:
+    class executor_type
+    {
+        loop_context* ctx_ = nullptr;
+
+    public:
+        explicit executor_type(loop_context* ctx) noexcept
+            : ctx_(ctx)
+        {
+        }
+
+        execution_context& context() const noexcept { return *ctx_; }
+        void on_work_started() const noexcept {}
+        void on_work_finished() const noexcept {}
+
+        std::coroutine_handle<> dispatch(coro_chain&& c) const
+        {
+            if (ctx_->running_in_this_loop() && !ctx_->is_shutdown())
+                return c.release_handle();
+            post(std::move(c));
+            return std::noop_coroutine();
+        }
+
+        void post(work_item&& w) const
+        {
+            ctx_->enqueue(std::move(w));
+        }
+
+        bool operator==(executor_type const& other) const noexcept
+        {
+            return ctx_ == other.ctx_;
+        }
+    };
+
+    loop_context() = default;
+
+    ~loop_context()
+    {
+        running_ = false;
+        shutdown();
+        queue_.clear();
+    }
+
+    loop_context(loop_context const&) = delete;
+    loop_context& operator=(loop_context const&) = delete;
+
+    executor_type get_executor() noexcept { return executor_type{this}; }
+    bool running_in_this_loop() const noexcept { return running_; }
+
+    void stop() noexcept
+    {
+        shutdown();
+        queue_.clear();
+    }
+
+    void enqueue(work_item&& w) noexcept
+    {
+        if (is_shutdown())
+        {
+            w.reset();
+            return;
+        }
+        queue_.push(std::move(w));
+    }
+
+    void run()
+    {
+        struct guard
+        {
+            bool& flag;
+            bool prev;
+            ~guard() { flag = prev; }
+        } g{running_, running_};
+        running_ = true;
+        while (auto item = queue_.pop())
+            item.resume();
+    }
 };
 
-struct inline_executor
-{
-    inline_context* ctx_;
-
-    execution_context& context() const noexcept { return *ctx_; }
-    void on_work_started() const noexcept {}
-    void on_work_finished() const noexcept {}
-
-    std::coroutine_handle<> dispatch(coro_chain&& c) const
-    {
-        return c.release_handle();
-    }
-
-    void post(work_item&& w) const
-    {
-        w.resume();
-    }
-
-    bool operator==(inline_executor const& other) const noexcept
-    {
-        return ctx_ == other.ctx_;
-    }
-};
-
-static_assert(Executor<inline_executor>);
+static_assert(Executor<loop_context::executor_type>);
+static_assert(ExecutionContext<loop_context>);
 
 // ============================================================
-// Minimal run_sync - synchronous launcher for demonstration
+// Minimal run_sync - synchronous launcher built on root_work_base
 // ============================================================
+
+namespace detail {
 
 template<ContextRunnable Task>
-auto run_sync(executor_ref ex, std::stop_token token, Task t)
+struct sync_runner final : root_work_base<sync_runner<Task>>
 {
-    auto h = t.handle();
-    auto& p = h.promise();
-    chain_state chain;
-    chain.bind(h, ex);
-    await_context env{ex, std::move(token), nullptr, &chain};
-    p.set_continuation(std::noop_coroutine());
-    p.set_environment(&env);
-    t.release();
-    h.resume();
+    loop_context::executor_type ex_;
+    std::optional<Task> task_;
+    bool abandoned_ = false;
 
+    sync_runner(loop_context::executor_type ex, Task t) noexcept
+        : ex_(ex)
+        , task_(std::move(t))
+    {
+    }
+
+    void start(std::stop_token token)
+    {
+        auto* alloc = get_current_frame_allocator();
+        auto root_h = this->bind_chain(ex_, std::move(token), alloc);
+        auto task_h = task_->handle();
+        task_h.promise().set_continuation(root_h);
+        task_h.promise().set_environment(&this->env_);
+        ex_.post(this->env_.park(task_h));
+    }
+
+    void on_resume() noexcept {}
+
+    void on_abandon() noexcept
+    {
+        abandoned_ = true;
+        task_.reset();
+    }
+};
+
+} // namespace detail
+
+template<ContextRunnable Task>
+auto run_sync(loop_context& ctx, std::stop_token token, Task t)
+{
+    detail::sync_runner<Task> runner(ctx.get_executor(), std::move(t));
+    runner.start(std::move(token));
+    ctx.run();
+
+    if (runner.abandoned_)
+        throw std::system_error(
+            static_cast<int>(std::errc::operation_canceled),
+            std::generic_category());
+
+    auto& p = runner.task_->handle().promise();
     if (p.exception())
         std::rethrow_exception(p.exception());
 
-    if constexpr (!std::is_void_v<decltype(t.await_resume())>)
-        return p.result();
+    if constexpr (!std::is_void_v<decltype(std::declval<Task&>().await_resume())>)
+        return std::move(p.result());
 }
 
 template<ContextRunnable Task>
-auto run_sync(executor_ref ex, Task t)
+auto run_sync(loop_context& ctx, Task t)
 {
-    return run_sync(ex, std::stop_token{}, std::move(t));
+    return run_sync(ctx, std::stop_token{}, std::move(t));
 }
 
 // ============================================================
@@ -1180,7 +1444,7 @@ struct callback_node : work_node
 template<ContextAwaitable Aw, class Callback>
 struct callback_bridge : root_work_base<callback_bridge<Aw, Callback>>
 {
-    Aw aw_;
+    std::optional<Aw> aw_;
     Callback cb_;
 
     callback_bridge(Aw aw, Callback cb)
@@ -1189,25 +1453,45 @@ struct callback_bridge : root_work_base<callback_bridge<Aw, Callback>>
     {
     }
 
-    void start(executor_ref ex)
+    void start(
+        executor_ref ex,
+        std::stop_token st = {},
+        std::pmr::memory_resource* alloc = get_current_frame_allocator())
     {
-        auto h = this->bind_chain(ex);
-        if (aw_.await_ready())
+        auto h = this->bind_chain(ex, std::move(st), alloc);
+        if (aw_->await_ready())
         {
             on_resume();
             return;
         }
-        auto next = aw_.await_suspend(h, &this->env_);
-        if (next != std::noop_coroutine())
+        auto next = detail::call_await_suspend(&*aw_, h, &this->env_);
+        if (next && next != std::noop_coroutine())
             safe_resume(next);
     }
 
     void on_resume()
     {
-        cb_(aw_.await_resume());
+        struct guard
+        {
+            std::optional<Aw>& aw;
+            ~guard() { aw.reset(); }
+        } g{aw_};
+
+        if constexpr (std::is_void_v<decltype(aw_->await_resume())>)
+        {
+            aw_->await_resume();
+            cb_();
+        }
+        else
+        {
+            cb_(aw_->await_resume());
+        }
     }
 
-    void on_abandon() noexcept {}
+    void on_abandon() noexcept
+    {
+        aw_.reset();
+    }
 };
 
 // Dynamic structured concurrency scope built directly on root_work_base & coro_chain
@@ -1246,10 +1530,12 @@ class counting_scope
             try {
                 ex_ref.post(std::move(c));
             } catch (...) {
-                std::ignore = c.release();
+                auto* s = scope_;
+                auto* mr = mr_;
+                std::ignore = c.release_handle();
                 task_.reset();
-                std::pmr::polymorphic_allocator<>(mr_).delete_object(this);
-                scope_->count_.fetch_sub(1, std::memory_order_relaxed);
+                std::pmr::polymorphic_allocator<>(mr).delete_object(this);
+                s->count_.fetch_sub(1, std::memory_order_relaxed);
                 throw;
             }
         }
@@ -1312,9 +1598,10 @@ public:
     {
         auto* mr = get_current_frame_allocator();
         if (!mr)
-            mr = std::pmr::new_delete_resource();
+            mr = std::pmr::get_default_resource();
         auto* b = std::pmr::polymorphic_allocator<>(mr)
-            .new_object<branch<Ex, Task>>(this, mr, std::move(ex), std::move(t));
+            .new_object<branch<Ex, Task>>(
+                this, mr, std::move(ex), std::move(t));
         count_.fetch_add(1, std::memory_order_relaxed);
         b->start();
         spawned_.store(true, std::memory_order_release);
@@ -1352,36 +1639,36 @@ public:
     }
 };
 
-task<int> scope_demo(inline_executor ex)
+task<int> scope_demo(loop_context::executor_type ex)
 {
+    auto add_computed = [](int& total, int v) -> task<> {
+        total += co_await compute(v);
+    };
+
     int sum = 0;
     counting_scope scope;
-    scope.spawn(ex, [&](int v) -> task<> {
-        sum += co_await compute(v);
-    }(2));
-    scope.spawn(ex, [&](int v) -> task<> {
-        sum += co_await compute(v);
-    }(4));
+    scope.spawn(ex, add_computed(sum, 2));
+    scope.spawn(ex, add_computed(sum, 4));
     co_await scope.join();
     co_return sum;
 }
 
 int main()
 {
-    inline_context ctx;
-    inline_executor ex{&ctx};
+    loop_context ctx;
+    auto ex = ctx.get_executor();
 
     std::printf("--- Running parent_task ---\n");
-    int result = run_sync(ex, parent_task());
+    int result = run_sync(ctx, parent_task());
     std::printf("result = %d\n\n", result);
 
     std::printf("--- Running void_task with stop token ---\n");
     std::stop_source source;
-    run_sync(ex, source.get_token(), void_task());
+    run_sync(ctx, source.get_token(), void_task());
 
     std::printf("--- Running void_task with stop requested ---\n");
     source.request_stop();
-    run_sync(ex, source.get_token(), void_task());
+    run_sync(ctx, source.get_token(), void_task());
 
     std::printf("\n--- Running work_queue with callback_node ---\n");
     callback_node cb_node{42};
@@ -1395,9 +1682,16 @@ int main()
         std::printf("callback_bridge received: %d\n", v);
     });
     bridge.start(ex);
+    ctx.run();
+
+    callback_bridge void_bridge(void_task(), []() {
+        std::printf("void callback_bridge completed\n");
+    });
+    void_bridge.start(ex);
+    ctx.run();
 
     std::printf("\n--- Running counting_scope ---\n");
-    int scope_sum = run_sync(ex, scope_demo(ex));
+    int scope_sum = run_sync(ctx, scope_demo(ex));
     std::printf("counting_scope sum = %d\n", scope_sum);
 
     std::printf("\nAll concept checks passed. Protocol works.\n");
