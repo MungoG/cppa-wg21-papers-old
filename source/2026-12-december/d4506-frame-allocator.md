@@ -1,7 +1,7 @@
 ---
-title: "Per-Thread Frame Allocator Propagation Without New Language Primitives"
+title: "Coroutine Frame Allocator Customization Without Parameter Pollution"
 document: P4506R0
-date: 2026-12-07
+date: 2026-12-08
 intent: info
 audience: EWG, LEWG
 reply-to:
@@ -10,9 +10,9 @@ reply-to:
 
 ## Abstract
 
-One per-thread pointer in `<memory_resource>` lets callers customize C++20 coroutine frame allocators across libraries without compiler changes or `std::allocator_arg_t` parameters.
+One per-thread pointer in `<memory_resource>` lets callers customize C++20 coroutine frame allocators across libraries without `std::allocator_arg_t` parameters or new language rules.
 
-C++20 calls `promise_type::operator new` before returning a task or connecting a receiver. To let callers choose the frame allocator without passing `std::allocator_arg_t` through every coroutine signature (`std::execution::task`) or deferring allocation to `connect` (`std::execution::function`), `<memory_resource>` can provide `get_current_frame_allocator()`, `set_current_frame_allocator()`, and `frame_allocator_guard`. Static executables and Unix shared libraries can inline this slot using `constinit thread_local` and default symbol visibility, while Windows dynamic-link libraries (DLLs) need one `TlsAlloc` index inside a shared standard-library DLL, matching `std::pmr::get_default_resource()`.
+In C++20, `promise_type::operator new` runs before a coroutine returns a task or connects to a receiver. Providing `get_current_frame_allocator()`, `set_current_frame_allocator()`, and `frame_allocator_guard` in `<memory_resource>` keeps coroutine signatures clean while remaining compatible with hybrid `std::allocator_arg_t` overloads and `std::execution::get_frame_allocator` adapters. Static executables and Unix shared libraries can inline this slot as a `constinit thread_local` pointer with default symbol visibility, while Windows dynamic builds can store it in one fiber-local storage index inside a shared standard-library dynamic-link library matching `std::pmr::get_default_resource()`.
 
 ---
 
@@ -20,63 +20,30 @@ C++20 calls `promise_type::operator new` before returning a task or connecting a
 
 ### R0: December 2026
 
-- Initial version evaluating standardized per-thread frame-allocator propagation (`get_current_frame_allocator`, `set_current_frame_allocator`, and `frame_allocator_guard`) alongside `std::allocator_arg_t` on `std::execution::task` and `connect`-time deferred allocation on `std::execution::function`.
+- Initial draft evaluating standardized per-thread frame-allocator customization (`get_current_frame_allocator`, `set_current_frame_allocator`, and `frame_allocator_guard`) against `std::allocator_arg_t` on `std::execution::task` and deferred allocation on `std::execution::function`.
 
 ---
 
 ## 1. Introduction
 
-This analysis evaluates placing `get_current_frame_allocator()`, `set_current_frame_allocator()`, and a Resource Acquisition Is Initialization (RAII) `frame_allocator_guard` in `namespace std::pmr` inside `<memory_resource>`, refining the unqualified accessors sketched in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf). Hosted platforms provide the per-thread storage assumed here, while freestanding targets without per-thread storage use the `std::allocator_arg_t` overload in [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) Section 8.
+When a caller invokes a C++20 coroutine, the compiler calls `promise_type::operator new` before constructing the return object or running the coroutine body. [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) examines every C++20 customization point and shows that only two channels reach `operator new`: passing `std::allocator_arg_t` in the parameter list ([P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html)), or reading per-thread state as explored in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf). Requiring `std::allocator_arg_t` makes every coroutine signature and `co_await` expression in a call chain take an allocator argument unrelated to the operation, and prevents uniform virtual signatures when callers only want ordinary parameter lists.
 
-Only two C++20 channels reach `promise_type::operator new`: passing `std::allocator_arg_t` in parameter lists ([P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html)), or reading per-thread state as [Boost.Capy](https://github.com/cppalliance/capy) does ([P4172R2](https://isocpp.org/files/papers/P4172R2.pdf)). Extending C++ past that C++20 rule set by deferring allocation to `connect()` ([P4223R2](https://isocpp.org/files/papers/P4223R2.html)) offers a third path for senders.
+This analysis evaluates adding `get_current_frame_allocator()`, `set_current_frame_allocator()`, and a Resource Acquisition Is Initialization (RAII) `frame_allocator_guard` to `namespace std::pmr` in `<memory_resource>`, alongside `std::allocator_arg_t` on `std::execution::task` and deferred `connect()` allocation on `std::execution::function` ([P4223R2](https://isocpp.org/files/papers/P4223R2.html)). The evaluation establishes three results:
+
+1. Defining two value-only functions and a guard in `<memory_resource>` enables cross-library coroutine frame customization across hosted platforms while leaving freestanding targets on [P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) Section 8's hybrid `std::allocator_arg_t` overload.
+2. Static executables and Unix shared libraries inline `constinit thread_local` with default visibility, whereas Windows dynamic-link libraries (DLLs) share one `FlsAlloc` index inside a standard-library extension DLL with safe fallback to the default allocator.
+3. Per-thread propagation serves C++20 coroutine libraries on shipping compilers today while coexisting with explicit `std::allocator_arg_t` (`P3980R1`) and Ian Petersen's `connect()`-time `get_frame_allocator` model (`P4223R2`).
+
+This analysis assumes hosted platforms that provide C++20 coroutines, `<memory_resource>`, and per-thread storage ([P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) Section 9.1), assumes callers do not pass standard-library objects across Windows static-runtime DLLs, and assumes callers invoke launch wrappers or resume guards so per-thread state bridges only synchronous call windows.
 
 ---
 
-## 2. Standardizing One `<memory_resource>` Slot Removes Library-Specific Workarounds
+## 2. A Three-Symbol `<memory_resource>` Interface Solves the Timing Problem
 
-This section examines how Boost.Capy propagates frame allocators today and presents a three-symbol `<memory_resource>` surface that eliminates library-private builds. Subsection 2.1 inspects Capy's compiled DLL export and inline macros, and Subsection 2.2 specifies the value-only accessors and RAII guard.
-
-### 2.1 Why Boost.Capy Compiles `src/ex/frame_allocator.cpp` Today
-
-Understanding where Capy pays function-call overhead requires checking how `frame_allocator.hpp` compiles across toolchains and shared-library builds. C++ `thread_local` provides automatic per-thread lifetime, support for arbitrary object sizes and destructors, addressable object identity under `[basic.stc.thread]`, and zero dynamic-initialization overhead when declared `constinit` with constant zero. Boost.Capy stores one non-owning `std::pmr::memory_resource*` initialized to `nullptr` and writes that pointer into a trailing frame footer inside [`frame_alloc_mixin.hpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_alloc_mixin.hpp#L90-L141). Because `operator delete` reads the footer pointer, freeing a frame on another thread never touches Thread-Local Storage (TLS).
-
-The simplified excerpt below adapts Boost.Capy's existing [`frame_alloc_mixin.hpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_alloc_mixin.hpp#L90-L114) (omitting overflow checks and fast-path recycling branches):
+Standardizing one concrete frame-allocator slot in `<memory_resource>` lets separately authored task types and launch wrappers share a caller-chosen allocator without library-specific compiled dependencies. Extending [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Section 4.5, the interface places two value-only functions and an RAII guard in `namespace std::pmr`:
 
 ```cpp
-// Launcher sets the thread slot before invoking the child coroutine:
-void launch(std::pmr::memory_resource* mr) {
-    set_current_frame_allocator(mr);
-    run_child();
-}
-
-// Promise operator new reads the slot and records mr in the frame footer:
-void* promise_base::operator new(std::size_t size) {
-    auto* mr = get_current_frame_allocator();
-    if (!mr)
-        mr = std::pmr::get_default_resource();
-
-    auto total = size + sizeof(std::pmr::memory_resource*);
-    void* raw = mr->allocate(total, alignof(std::max_align_t));
-    std::memcpy(static_cast<char*>(raw) + size, &mr, sizeof(mr));
-    return raw;
-}
-```
-
-In [`frame_allocator.hpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/frame_allocator.hpp#L39-L70) and [`config.hpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/detail/config.hpp#L269-L287), Capy wraps `static thread_local std::pmr::memory_resource* mr = nullptr;` inside `current_frame_allocator_ref()` and switches lowering by build mode:
-
-- **Shared builds (`BOOST_CAPY_DYN_LINK`):** [`src/ex/frame_allocator.cpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/src/ex/frame_allocator.cpp#L20) defines `current_frame_allocator_ref()` out of line in a compiled target. Every shared library reaches one slot, at the cost of a cross-module function call on every `get` and `set`.
-- **Static builds (`BOOST_CAPY_STATIC_LINK`):** `BOOST_CAPY_TLS_NOINLINE` expands to `__declspec(noinline)` on MSVC, `__attribute__((noipa))` on GCC, `__attribute__((noinline))` on Clang older than version 16, and empty on Clang 16 and newer.
-
-Today, only Clang 16+ static builds inline `get_current_frame_allocator()` and `set_current_frame_allocator()`, while GCC, MSVC, and all shared-library builds emit a function call per frame allocation and `co_await` resume.
-
-### 2.2 A Minimal Value-Only `<memory_resource>` Surface
-
-Exposing this three-symbol interface directly in `<memory_resource>` gives separately authored coroutine libraries one shared channel without Boost linkage. Passing `memory_resource*` by value instead of returning `memory_resource*&` also prevents callers from capturing `&mr` across `co_await`.
-
-The candidate `<memory_resource>` surface below adapts [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Section 4.5 to `namespace std::pmr` and includes `frame_allocator_guard`:
-
-```cpp
-// candidate <memory_resource> surface evaluated in this paper
+// candidate <memory_resource> additions
 namespace std::pmr {
 
 [[nodiscard]] memory_resource* get_current_frame_allocator() noexcept;
@@ -85,7 +52,7 @@ void set_current_frame_allocator(memory_resource* mr) noexcept;
 class [[nodiscard]] frame_allocator_guard
 {
     memory_resource* prev_; // exposition only
-    bool active_ = true;    // exposition only
+    bool active_ = false;   // exposition only
 
 public:
     frame_allocator_guard() noexcept;
@@ -100,162 +67,152 @@ public:
 } // namespace std::pmr
 ```
 
-`frame_allocator_guard(mr)` saves the current thread slot in `prev_` and writes `mr`. The default constructor saves `prev_` without modifying the slot (`safe_resume` pattern). Calling `restore()` writes `prev_` back once and sets `active_ = false`. When invoking two-phase launchers such as `run(ex, alloc)(my_task())` in [`run.hpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/run.hpp#L644-L745), calling `restore()` immediately after `my_task()` constructs its frame restores the caller's slot before suspension. `~frame_allocator_guard()` restores on exception unwind and does nothing after `restore()`. Callers must not leave `frame_allocator_guard` active across a `co_await` suspension point, and [`chain_state::resume`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/coro_chain.hpp#L371-L391) retains explicit `try`/`catch` around `leaf_.resume()` because MSVC `/O2` treats `__builtin_coro_resume` as non-throwing and omits unwind tables for automatic destructors (affecting any RAII guard around throwing `.resume()` calls under MSVC `/O2`).
+Three design choices govern this surface:
 
-Standardizing this interface removes Capy's compiled [`src/ex/frame_allocator.cpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/src/ex/frame_allocator.cpp#L20) target and eliminates manual `saved_tls_` and `restored_` fields in `run`, `run_async`, and `run_blocking`, as well as the local `saved` restore in `noexcept` `safe_resume`.
+- **Value-only access:** `get_current_frame_allocator()` and `set_current_frame_allocator()` pass `memory_resource*` by value instead of returning `memory_resource*&`. Avoiding reference returns stops caller expressions from holding an address into Thread-Local Storage (TLS) across `co_await`.
+- **Scoped guard with redundant-write skip:** `frame_allocator_guard(mr)` saves the active slot in `prev_` and calls `set_current_frame_allocator(mr)` only when `prev_ != mr` (setting `active_ = true`), skipping redundant writes when nested callers keep the same allocator. Calling `restore()` or destroying the guard checks `active_` and writes `prev_` back only if `get_current_frame_allocator() != prev_`, then sets `active_ = false`. A default-constructed guard saves `prev_` without modifying the slot (`active_ = true`) for `noexcept` resume wrappers (while throwing `.resume()` calls on MSVC `/O2` require `try`/`catch` calling `restore()`).
+- **Default `nullptr` contract and footer deallocation:** `get_current_frame_allocator()` returns `nullptr` when no guard is active. A coroutine's `operator new` falls back to `std::pmr::get_default_resource()` (or `std::pmr::new_delete_resource()`) on `nullptr`, and writes the allocating pointer into a trailing frame footer so `operator delete` never reads TLS when freeing a frame on another thread.
 
----
-
-## 3. Unix Shared Libraries Coalesce Inline TLS While Windows /MD DLLs Need One `TlsAlloc` Slot
-
-This section evaluates how `<memory_resource>` implements the three-symbol slot across static and dynamic targets. Subsections 3.1 through 3.4 examine Unix happy cases, Windows `/MD` and `/MT` DLL rules, compiler Quality-of-Implementation (QoI) bugs, and explicit scope limits.
-
-| Build Configuration | Implementation Mechanism | Cross-Library Sharing | Steady-State Read Cost | Limiting Boundary |
-|---|---|---|---|---|
-| Static executable (Unix static, Windows `/MT` `.exe`) | Inline `constinit thread_local` | Single binary | 1 load (`fs:` x86-64), 4 insns (AArch64), or `_tls_index` (Windows) | GCC and MSVC `noinline` until compiler fixes |
-| Unix `.so` / `.dylib` (`-fvisibility=hidden`) | Inline `constinit thread_local` + `visibility("default")` | Coalesced by `ld.so` / `dyld` | `__tls_get_addr`, `TLSDESC` (5-9 insns), or `_tlv_get_addr` (12-13) | Isolated `dlopen(..., RTLD_LOCAL)` plugins |
-| Windows `/MD` DLLs | One `TlsAlloc` index `K` in shared standard-library DLL | Shared via runtime DLL (1 slot) | 1 DLL import call (`TlsGetValue` or `TlsGetValue2`) | Opaque to Heap Allocation eLision Optimization (HALO) |
-| Windows `/MT` Multi-DLL | Private `libcpmt.lib` copy per binary image | Shared within each binary image | Direct static `TlsAlloc` or `_tls_index` | Cross-DLL `/MT` builds unsupported |
-
-*Table 1: Implementation mechanism, cross-library sharing, read cost, and boundary limits across four build modes, showing that only Windows dynamic builds require an out-of-line standard-library slot.*
-
-### 3.1 Happy Cases: Static Binaries and Unix Shared Libraries
-
-Unix toolchains already provide every building block needed to coalesce an inline `thread_local` pointer without a compiled runtime library. On Executable and Linkable Format (ELF: Linux, FreeBSD, NetBSD) and Mach-O (macOS, iOS), an inline `constinit thread_local memory_resource*` initialized to `nullptr` lowers per Ulrich Drepper's [`tls.pdf`](https://akkadia.org/drepper/tls.pdf) to zero-initialized static TLS (`.tbss` on ELF, `__DATA,__thread_bss` on Mach-O), omitting `_ZTW` lazy-initialization wrappers and `__cxa_thread_atexit` thread-exit destructor hooks. On Linux x86-64 static executables (`local-exec`), reading the slot takes one segment load (`mov rax, qword ptr fs:[sym@TPOFF]`). On 64-bit ARM (`AArch64`), default `-mtls-size=24` uses four instructions ([`arm64-tls-local-exec.ll`](https://github.com/llvm/llvm-project/blob/0b62994ac9b85722bb6b1e85d11b3f592533cdb8/llvm/test/CodeGen/AArch64/arm64-tls-local-exec.ll); three under `-mtls-size=12`). On macOS, executables still resolve thread-local variables dynamically through `dyld` and `_tlv_get_addr` ([`threadLocalHelpers.s`](https://github.com/apple-oss-distributions/dyld/blob/fd8d0c4d52320ebf64db34f3cb280310d905c5ae/libdyld/threadLocalHelpers.s): 12 total instructions on x86-64, 13 on arm64 including caller loads).
-
-In Unix shared libraries compiled with `-fvisibility=hidden`, inline variables default to hidden visibility (`STV_HIDDEN` on ELF, `N_PEXT` on Mach-O), as shown in [`clang/lib/AST/Decl.cpp`](https://github.com/llvm/llvm-project/blob/0b62994ac9b85722bb6b1e85d11b3f592533cdb8/clang/lib/AST/Decl.cpp#L548-L556). Marking the inline `constinit thread_local` pointer `__attribute__((visibility("default")))` (already `BOOST_CAPY_SYMBOL_VISIBLE` in [`config.hpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/detail/config.hpp#L187)) lets `ld.so` and `dyld` coalesce definitions across the executable, `DT_NEEDED` libraries, `.dylib` images, and `RTLD_GLOBAL` plugins without a compiled `.cpp` target. Standard x86-64 `-fPIC` shared objects default to `global-dynamic` (`__tls_get_addr`), whereas `-mtls-dialect=gnu2` (`TLSDESC`, 5-9 instructions) and `-ftls-model=initial-exec` (2-4 instructions, constrained by `dlopen` static-TLS surplus) offer faster paths. Two dynamic-linker boundaries apply:
-
-- **Dynamic symbol export from executables:** When an executable defines the variable with no `DT_NEEDED` consumer at link time and later loads an `RTLD_GLOBAL` plugin via `dlopen`, the executable must export the symbol into `.dynsym` (for example via `--export-dynamic-symbol`) so `dlopen` resolves to the executable's slot.
-- **Isolated `RTLD_LOCAL` plugins:** Plugins loaded with `dlopen(..., RTLD_LOCAL)` keep separate weak definitions unless a global image already defines the slot (or `STB_GNU_UNIQUE` is emitted on glibc Linux, which pins the module with `DF_1_NODELETE` so `dlclose` cannot unload it).
-
-Clang 16 introduced `@llvm.threadlocal.address` so `EarlyCSE` and `GVN` stop caching TLS addresses across `@llvm.coro.suspend` ([`#47179`](https://github.com/llvm/llvm-project/issues/47179)). Remaining loop hoisting in `LICM` ([`#63022`](https://github.com/llvm/llvm-project/issues/63022)) and `LoopRotate` ([`#81937`](https://github.com/llvm/llvm-project/pull/81937)) was fixed in Clang 17 and Clang 19 respectively, so modern Clang inlines `constinit thread_local` safely across suspension points.
-
-Unix static and shared builds therefore achieve header-driven, cross-library frame allocator customization on Clang 19+ using existing visibility attributes and zero new language primitives.
-
-### 3.2 The Windows Portable Executable / Common Object File Format (PE/COFF) DLL Boundary (`/MD` vs. `/MT`)
-
-Unlike Unix linkers, Windows PE/COFF cannot coalesce an inline `thread_local` variable across DLL boundaries. MSVC rejects `dllexport` and `dllimport` on `thread_local` ([Compiler Error C2492](https://learn.microsoft.com/en-us/cpp/error-messages/compiler-errors-1/compiler-error-c2492)), and the Windows loader assigns each `.exe` and `.dll` a distinct `_tls_index` inside `ThreadLocalStoragePointer` (`gs:[0x58]` on 64-bit x86, `[x18 + 0x58]` on ARM64 per the [ARM64 Windows Application Binary Interface (ABI) conventions](https://learn.microsoft.com/en-us/cpp/build/arm64-windows-abi-conventions), and `fs:[0x2C]` on 32-bit x86). Because inline definitions split across DLLs, Boost.Capy compiles [`src/ex/frame_allocator.cpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/src/ex/frame_allocator.cpp#L20) under `BOOST_CAPY_DYN_LINK`.
-
-Standardizing the slot inside the C++ Standard Template Library (STL) solves `/MD` and `/MDd` sharing using Microsoft STL's runtime-extension ("satellite") DLL pattern documented in [`docs/import_library.md`](https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/docs/import_library.md) and [`stl/src/memory_resource.cpp`](https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/memory_resource.cpp):
-
-- **How a `/MD` STL satellite DLL shares one slot without `.tls`:** In [`stl/src/memory_resource.cpp`](https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/memory_resource.cpp), `std::pmr::get_default_resource()` already shares one process-wide atomic pointer across every `/MD` binary through `msvcp140_1.dll`. Because [`docs/import_library.md`](https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/docs/import_library.md) forbids adding new shared global state to existing DLL export surfaces, adding `get_current_frame_allocator()` requires a new STL satellite DLL (following `msvcp140_1.dll` and `msvcp140_atomic_wait.dll` in [`stl/CMakeLists.txt`](https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/CMakeLists.txt)), which updates `vc_redist` deployment. Because satellite DLLs call [`DisableThreadLibraryCalls`](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-disablethreadlibrarycalls) in [`stl/src/dllmain_satellite.cpp`](https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/dllmain_satellite.cpp) (`microsoft/STL#1085`, [`#1142`](https://github.com/microsoft/STL/pull/1142)) - an optimization Microsoft Learn states does not run when static TLS is enabled - the satellite DLL avoids static `.tls`. Instead, it calls [`TlsAlloc`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-tlsalloc) once on `DLL_PROCESS_ATTACH` to reserve one opaque Operating System (OS) index `K` (`0 <= K < 1088`), keeping `set_current_frame_allocator()` as a no-op and returning `nullptr` from `get_current_frame_allocator()` if `TlsAlloc` returns `TLS_OUT_OF_INDEXES` so process startup never fails. `get_current_frame_allocator()` invokes [`TlsGetValue2`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-tlsgetvalue2) via dynamic `GetProcAddress` lookup on Windows 11 24H2+ (which leaves `LastErrorValue` unmodified and skips validation for indices `0..63`, like `TlsGetValue`) or falls back to `TlsGetValue` saving and restoring `GetLastError()`; `set_current_frame_allocator()` calls `TlsSetValue`. On `DLL_PROCESS_DETACH`, `TlsFree(K)` runs when dynamically unloaded (`lpvReserved == nullptr` and `K != TLS_OUT_OF_INDEXES`), while process exit leaves `K` valid until teardown finishes. Because the slot holds only a non-owning `memory_resource*`, no per-thread heap slab, `DLL_THREAD_DETACH` cleanup, or type-interning table is needed.
-- **Why multi-DLL `/MT` is out of scope:** Under static C Runtime (CRT) linkage (`/MT` and `/MTd`), each DLL links a private copy of `libcpmt.lib`, duplicating `std::pmr::get_default_resource()` and `std::osyncstream` mutex tables ([`stl/src/syncstream.cpp`](https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/syncstream.cpp)). Passing `std::pmr::memory_resource*`, `std::error_code`, or `task<T>` across `/MT` DLL boundaries falls outside MSVC's supported contract ([Microsoft Learn](https://learn.microsoft.com/en-us/cpp/c-runtime-library/potential-errors-passing-crt-objects-across-dll-boundaries), [`microsoft/STL#6166`](https://github.com/microsoft/STL/discussions/6166)). Self-contained `/MT` executables share the slot normally within the single image.
-
-One opaque `TlsAlloc` index in an STL satellite DLL thus solves Windows `/MD` cross-library sharing cleanly, matching `std::pmr::get_default_resource()` with zero new language machinery.
-
-### 3.3 Remaining Compiler Quality-of-Implementation Items
-
-Two optimizer gaps remain outside Windows DLL boundaries, and both are compiler fixes on standard `constinit thread_local`:
-
-1. **GCC and MSVC coroutine TLS caching:** Returning `memory_resource*&` lets callers hold a reference across `co_await`, triggering frame spills in GCC (`build_co_await` and `flatten_await_stmt` in [`gcc/cp/coroutines.cc`](https://github.com/gcc-mirror/gcc/blob/f5315379033acba59395ee5ddcb8f5ddc9a8482e/gcc/cp/coroutines.cc#L1324)) and MSVC. Switching Capy's internal `detail::current_frame_allocator_ref()` helper to value-only `get()` and `set()` would eliminate caller reference spills. GCC's remaining interprocedural hoisting of pure TLS reads and MSVC's coroutine `noinline` workaround (distinct from fiber-safety [`/GT`](https://learn.microsoft.com/en-us/cpp/build/reference/gt-support-fiber-safe-thread-local-storage)) require compiler bugfixes analogous to Clang `#47179`, `#63022`, and `#81937`.
-2. **Dead-store elimination (DSE) after HALO (`CoroElide`):** In LLVM's [`PassBuilderPipelines.cpp`](https://github.com/llvm/llvm-project/blob/0b62994ac9b85722bb6b1e85d11b3f592533cdb8/llvm/lib/Passes/PassBuilderPipelines.cpp#L692-L700), `DSEPass` (line 692) runs before `CoroElidePass` (line 700), while `CoroSplitPass` ([line 939](https://github.com/llvm/llvm-project/blob/0b62994ac9b85722bb6b1e85d11b3f592533cdb8/llvm/lib/Passes/PassBuilderPipelines.cpp#L939)) clears `isPresplitCoroutine()` afterward in [`CoroSplit.cpp`](https://github.com/llvm/llvm-project/blob/0b62994ac9b85722bb6b1e85d11b3f592533cdb8/llvm/lib/Transforms/Coroutines/CoroSplit.cpp#L2358). Once `CoroElide` removes `operator new` (including under `[[clang::coro_await_elidable]]` from Clang 20+ [`#99282`](https://github.com/llvm/llvm-project/pull/99282), detected in Capy's [`config.hpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/detail/config.hpp#L236-L244)), running post-split `DSE` folds adjacent `@llvm.threadlocal.address` stores for every `constinit thread_local` pointer without new Intermediate Representation (IR) intrinsics.
-
-Fixing compiler TLS caching and post-`CoroElide` DSE improves all C++ `thread_local` code rather than adding a coroutine-only slot template.
-
-### 3.4 Scope Boundaries of Ambient Propagation
-
-Five boundaries define the exact safety contract of any per-thread frame-allocator slot:
-
-1. **Preconstructed tasks and argument suspension:** Calling `auto t = my_task(); run_async(ex, &mr)(std::move(t));` or `co_await run(&mr)(make_task(co_await read_arg()))` runs `operator new` outside the guard window, so `my_task()` reads the allocator active at construction time.
-2. **Direct `std::coroutine_handle<>::resume()`:** Calling `.resume()` directly without `safe_resume`, `chain_state::resume()`, or `frame_allocator_guard` leaves any inner slot write active on the calling thread after `.resume()` returns. Frame deallocation stays memory-safe because `operator delete` reads the footer pointer.
-3. **Active guards across `co_await`:** Leaving a `frame_allocator_guard` active across `co_await` risks restoring Thread A's saved pointer onto Thread B upon resumption or teardown.
-4. **Dynamically unloaded plugin resources (`FreeLibrary` / `dlclose`):** A `std::pmr::memory_resource` whose virtual-function table resides in a dynamically loaded plugin must stay mapped until every coroutine frame carrying its pointer in a frame footer has been destroyed.
-5. **User-space fibers and freestanding targets:** Switching Win32 fibers (`SwitchToFiber`) within an active guard moves execution across fiber stacks unless the Windows STL backs the slot with `FlsAlloc` (`4,080` indices since Windows 10 19H1 per [`ntpebteb.h`](https://github.com/winsiderss/phnt/blob/master/ntpebteb.h)) instead of `TlsAlloc` (`1,088` indices). Freestanding interrupt handlers without TLS use `std::allocator_arg_t` ([P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) Section 8).
-
-Stating these five contracts explicitly prevents silent misuse across thread migration, plugin unloading, and freestanding builds.
-
----
-
-## 4. Per-Thread Propagation Keeps C++20 Signatures Clean Where Senders Thread Parameters or Defer to `connect`
-
-This section compares the three-symbol `<memory_resource>` model against `std::allocator_arg_t` on `std::execution::task` (Subsection 4.1) and against `connect`-time deferred allocation on `std::execution::function` (Subsection 4.2).
-
-| Property | `std::pmr::get_current_frame_allocator` (adapted from [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf)) | `std::allocator_arg_t` on `std::execution::task` ([P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html)) | `std::execution::function` + `get_frame_allocator` ([P4223R2](https://isocpp.org/files/papers/P4223R2.html)) |
-|---|---|---|---|
-| Allocation timing | At coroutine call (`operator new`) | At coroutine call (`operator new`) | At `connect()` via receiver environment |
-| Signature impact | None (`task<T>`) | `allocator_arg_t, Alloc` on customized coroutines | None (`function<Sig, Ts...>`) |
-| Separate `.cpp` and virtuals | Yes (8-byte `task<T>`) | Split `task<T, Env>` if `Environment` varies | Yes (`function` erases sender factory) |
-| Preconstructed objects | Uses call-time slot | Explicit at call site | Allocates at `connect()` |
-| GPU device code (`CUDA` / `HIP`) | Not supported (coroutines) | Not supported (coroutines) | Intended (`P4223R2` Section 13.1; not yet run on device) |
-| Toolchain readiness | C++20 (`Clang` / `GCC` / `MSVC`) | C++26 (`task`) | C++26 library (`exec::function`); `D4471R0`/`D4481R0` not yet in compilers |
-
-*Table 2: Structural and toolchain trade-offs across the three frame-allocator models, clarifying how call-time `task<T>` signatures, `allocator_arg_t`, and `connect`-time senders divide the design space.*
-
-### 4.1 Comparison With Dietmar K&uuml;hl's `allocator_arg_t` on `std::execution::task` (`P3552R3`, `P3980R1`, `P4453R1`)
-
-`std::execution::task` ([P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html) by Dietmar K&uuml;hl and Maikel Nadolski) and its allocator specifications ([P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html) by Dietmar K&uuml;hl; [P4453R1](https://isocpp.org/files/papers/P4453R1.html) by Dietmar K&uuml;hl and Lucian Radu Teodorescu) provide three properties: zero reliance on ambient per-thread state, explicit per-call allocator selection usable in freestanding or interrupt-driven contexts, and separation between coroutine frame allocation (`operator new`) and child-environment allocation (`get_allocator` and `get_scheduler_allocator` on the receiver).
-
-In [P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html) (Wording Change A, addressing United States National Body comments `US 254-385`, `US 253-386`, `US 255-384`, and `US 261-391`), `promise_type::operator new` checks the first parameter (or second parameter after `const This&` on member functions) for `std::allocator_arg_t`. When present, `P3980R1` accepts any allocator type `Alloc` directly and rebinds it via `allocator_traits<Alloc>::rebind_alloc<U>` rather than requiring conversion to `Environment::allocator_type`. When `std::allocator_arg_t` is omitted, `operator new(size_t)` constructs `allocator_type()` (`std::allocator<std::byte>` under the default `env<>` parameter in [`[exec.task]`](https://eel.is/c++draft/exec.task)). [P4453R1](https://isocpp.org/files/papers/P4453R1.html) (responding to Ireland comment `IE-133`) adds `get_scheduler_allocator` so `task_scheduler` allocates type-erased schedulers from the receiver environment at `start()`, leaving frame `operator new` controlled by `allocator_arg_t`.
-
-To route a caller-chosen allocator through nested coroutines without falling back to `allocator_type()`, every coroutine in the chain accepts and forwards `(std::allocator_arg, alloc)`, shown side-by-side below:
+The illustrative C++20 snippet below shows a caller wrapping a child coroutine creation (`guard` covers the child's `operator new`), followed by a promise storing the resource pointer in a footer for thread-independent `operator delete` (omitting `std::align_val_t` over-alignment branches for brevity):
 
 ```cpp
-// A. std::execution::task passing allocator_arg_t (P3980R1 Wording Change A)
-using pmr_alloc = std::pmr::polymorphic_allocator<std::byte>;
+// Hypothetical C++20 usage showing call-time slot propagation and footer cleanup:
+task<int> run_with_allocator(std::pmr::memory_resource* mr)
+{
+    std::pmr::frame_allocator_guard guard(mr);
+    auto t = child_task(); // child operator new reads mr from slot
+    guard.restore();       // restore caller slot before co_await suspends
+    co_return co_await set_allocator_env(std::move(t), mr);
+}
 
-ex::task<int, custom_env> read_frame(
-    std::allocator_arg_t, pmr_alloc alloc, stream& s) {
+void* promise_base::operator new(std::size_t size)
+{
+    auto* mr = std::pmr::get_current_frame_allocator();
+    if (!mr)
+        mr = std::pmr::get_default_resource();
+
+    auto total = size + sizeof(std::pmr::memory_resource*);
+    void* raw = mr->allocate(total, alignof(std::max_align_t));
+    std::memcpy(static_cast<char*>(raw) + size, &mr, sizeof(mr));
+    return raw;
+}
+
+void promise_base::operator delete(void* ptr, std::size_t size) noexcept
+{
+    std::pmr::memory_resource* mr = nullptr;
+    std::memcpy(&mr, static_cast<char*>(ptr) + size, sizeof(mr));
+    mr->deallocate(ptr, size + sizeof(std::pmr::memory_resource*),
+        alignof(std::max_align_t));
+}
+```
+
+Between suspension points, the coroutine protocol propagates `mr` forward inside `await_context` ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) Section 4.1) - an environment struct passed through two-argument `await_suspend` - and each coroutine's `initial_suspend` or `await_resume()` writes its own `await_context` allocator back into the slot so nested child coroutines and symmetric transfers stay under the active chain's allocator. Standardizing these three `<memory_resource>` primitives therefore decouples synchronous `operator new` lookup from cross-suspension state while allowing cross-thread frame destruction.
+
+---
+
+## 3. Static and Unix Builds Inline Thread-Local Storage While Windows Uses One `FlsAlloc` Slot
+
+Standard libraries implement this three-symbol interface using native per-thread or per-fiber storage with no compiler language extensions. Subsection 3.1 covers static executables and Unix shared libraries, and Subsection 3.2 covers Windows DLLs and static runtime builds.
+
+| Build Configuration | Implementation Mechanism | Cross-Library Sharing | Steady-State Read Cost | Key Boundary |
+|---|---|---|---|---|
+| Static executable (Linux/Berkeley Software Distribution (BSD) static, Windows `/MT` `.exe`) | Inline `constinit thread_local` | Single binary | Direct static TLS load | Requires non-hoisted TLS reads across `co_await` |
+| Unix shared library (`.so` / `.dylib`, `-fvisibility=hidden`) | Inline `constinit thread_local` + `visibility("default")` | Merged by `ld.so` / `dyld` | Indirect TLS lookup, TLS descriptor, or `_tlv_get_addr` | `RTLD_LOCAL` plugins and linker version scripts |
+| Windows `/MD` DLLs (shared dynamic C Runtime) | One `FlsAlloc` index in shared standard-library DLL | Shared across `.exe` and `/MD` DLLs (1 slot) | 1 runtime DLL call (`FlsGetValue` / `FlsGetValue2`) | Cross-DLL call opaque to Heap Allocation eLision Optimization (HALO) |
+| Windows `/MT` multi-DLL (static C Runtime) | Private static library copy per binary | Per binary image only | Static `FlsAlloc` or `_tls_index` | Cross-DLL `/MT` standard library unsupported |
+
+*Table 1: Platform lowering, cross-library sharing, read path, and operational boundaries across four build modes, showing why only Windows `/MD` dynamic libraries require a shared runtime DLL slot.*
+
+### 3.1 Static Executables and Unix Shared Libraries Coalesce Inline Storage
+
+Unix toolchains and static Windows executables can implement `get_current_frame_allocator()` and `set_current_frame_allocator()` inline in `<memory_resource>` with no extra runtime binary. An inline `constinit thread_local std::pmr::memory_resource*` initialized to `nullptr` lowers to zero-filled static storage (`.tbss` on Executable and Linkable Format (ELF) targets per Ulrich Drepper's [`tls.pdf`](https://akkadia.org/drepper/tls.pdf), `__DATA,__thread_bss` on Mach-O) without lazy-initialization wrappers or thread-exit destructor hooks. On static non-position-independent Linux x86-64 executables, reading the slot takes one segment-relative load; on macOS, `dyld` resolves `_tlv_get_addr` ([`threadLocalHelpers.s`](https://github.com/apple-oss-distributions/dyld/blob/fd8d0c4d52320ebf64db34f3cb280310d905c5ae/libdyld/threadLocalHelpers.s)) even inside executables.
+
+Under `-fvisibility=hidden`, inline variables receive hidden visibility (`getLVForNamespaceScopeDecl` in [`clang/lib/AST/Decl.cpp`](https://github.com/llvm/llvm-project/blob/0b62994ac9b85722bb6b1e85d11b3f592533cdb8/clang/lib/AST/Decl.cpp#L722-L728)). Marking the inline `constinit thread_local` variable `__attribute__((visibility("default")))` lets `ld.so` and `dyld` merge definitions across the executable, linked shared libraries, `.dylib` files, and `RTLD_GLOBAL` plugins with no compiled library file. Three standard dynamic-linker rules still apply. Executables that load `RTLD_GLOBAL` plugins via `dlopen` later must export the symbol into `.dynsym` (for example via `--export-dynamic-symbol`). Linker version scripts (`local: *;`) or `-Bsymbolic` must not hide the symbol, and plugins loaded with `dlopen(..., RTLD_LOCAL)` isolate weak symbols unless a global image already defines the slot.
+
+On the compiler side, Clang 16 introduced `@llvm.threadlocal.address` to resolve [`#47179`](https://github.com/llvm/llvm-project/issues/47179), and Clang 17 ([`#63022`](https://github.com/llvm/llvm-project/issues/63022)) and Clang 19 ([`#81937`](https://github.com/llvm/llvm-project/pull/81937)) closed follow-up TLS hoisting bugs across coroutine suspension points. Toolchains that still hoist or cache inline `thread_local` addresses across `co_await` require non-inlined accessors until fixed, or can export the slot from `libstdc++.so` or `libc++.dylib` alongside `std::pmr::get_default_resource()` (trading a cross-library call for immunity to `RTLD_LOCAL` and version-script splits). Static executables and Unix shared libraries therefore share one slot with zero new runtime binaries on Clang 19+ and safe fallbacks elsewhere.
+
+### 3.2 Windows Dynamic Libraries Share One `FlsAlloc` Index
+
+Windows Portable Executable / Common Object File Format (PE/COFF) cannot merge inline `thread_local` variables across DLL boundaries. MSVC rejects `dllexport` and `dllimport` on `thread_local` ([Compiler Error C2492](https://learn.microsoft.com/en-us/cpp/error-messages/compiler-errors-1/compiler-error-c2492)), and the Windows loader assigns each `.exe` and `.dll` a distinct `_tls_index`. Dynamic builds therefore require one runtime-managed slot in the C++ Standard Template Library (STL) under dynamic C Runtime (CRT) linkage (`/MD` and `/MDd`).
+
+In Microsoft STL, `std::pmr::get_default_resource()` already shares one process-wide atomic pointer across `/MD` binaries ([`stl/src/memory_resource.cpp`](https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/memory_resource.cpp)). Following [`docs/import_library.md`](https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/docs/import_library.md) (`msvcp140_1.dll`, `msvcp140_atomic_wait.dll` in [`stl/CMakeLists.txt`](https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/CMakeLists.txt)), adding new shared global state while preserving binary compatibility uses a runtime-extension ("satellite") DLL, which updates `vc_redist` deployment.
+
+Because STL satellite DLLs call [`DisableThreadLibraryCalls`](https://learn.microsoft.com/en-us/windows/win32/api/libloaderapi/nf-libloaderapi-disablethreadlibrarycalls) in [`stl/src/dllmain_satellite.cpp`](https://github.com/microsoft/STL/blob/0cabaf3c7e0a73fe3040aabce40cd8833e80392b/stl/src/dllmain_satellite.cpp) ([`microsoft/STL#1085`](https://github.com/microsoft/STL/issues/1085), [`#1142`](https://github.com/microsoft/STL/pull/1142)) - which skips optimization if static TLS is enabled - the satellite DLL avoids `.tls` and reserves one Fiber-Local Storage (FLS) index instead:
+
+- **Why `FlsAlloc` beats `TlsAlloc`:** Calling [`FlsAlloc`](https://learn.microsoft.com/en-us/windows/win32/api/fibersapi/nf-fibersapi-flsalloc) with `nullptr` once on `DLL_PROCESS_ATTACH` avoids static `.tls` and needs no per-thread heap slab or `DLL_THREAD_DETACH` cleanup. It provides `4,080` slots per process since Windows 10 19H1 ([`ntpebteb.h`](https://github.com/winsiderss/phnt/blob/53fbbdc5b5d2b08761db1c7b26bfa8c820924356/ntpebteb.h#L340)) versus `1,088` [`TlsAlloc`](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-tlsalloc) slots ([`ntpebteb.h`](https://github.com/winsiderss/phnt/blob/53fbbdc5b5d2b08761db1c7b26bfa8c820924356/ntpebteb.h#L1285)), and keeps slots isolated per Win32 fiber while behaving like TLS when no fibers exist. `get_current_frame_allocator()` reads the slot via [`FlsGetValue`](https://learn.microsoft.com/en-us/windows/win32/api/fibersapi/nf-fibersapi-flsgetvalue), saving and restoring `GetLastError()` because `FlsGetValue` resets last-error to `ERROR_SUCCESS` on return (or calls `FlsGetValue2`, resolved once via `GetProcAddress` at `DLL_PROCESS_ATTACH` on Windows 11 24H2+, which leaves `LastErrorValue` unmodified). `set_current_frame_allocator()` calls `FlsSetValue`, and `DLL_PROCESS_DETACH` calls `FlsFree` on dynamic unload (`lpvReserved == nullptr` when the index is valid).
+- **Graceful `FLS_OUT_OF_INDEXES` fallback:** If `FlsAlloc` returns `FLS_OUT_OF_INDEXES`, process load still succeeds: `get_current_frame_allocator()` returns `nullptr` and `set_current_frame_allocator()` becomes a no-op, so `operator new` falls back to the default allocator. Because choosing a custom frame allocator is an optimization and quality-of-life feature rather than a correctness invariant, substituting the default allocator never introduces a program bug.
+- **Cost and `/MT` boundaries:** On Windows `/MD`, `get_current_frame_allocator()` and `set_current_frame_allocator()` cross a DLL import call on each set and restore, leaving those writes opaque to HALO and adding `GetLastError()` save/restore overhead on pre-24H2 releases. Cross-DLL static CRT builds (`/MT` and `/MTd`) remain out of scope because each binary image embeds its own `libcpmt.lib` copy and passing `std::pmr::memory_resource*`, `std::error_code`, or `task<T>` across `/MT` DLLs falls outside Microsoft's supported contract ([Microsoft Learn](https://learn.microsoft.com/en-us/cpp/c-runtime-library/potential-errors-passing-crt-objects-across-dll-boundaries), [`microsoft/STL#6166`](https://github.com/microsoft/STL/discussions/6166)).
+
+One `FlsAlloc` index inside a shared STL DLL therefore solves Windows `/MD` cross-library sharing with fiber safety and safe out-of-slots fallback.
+
+---
+
+## 4. Call-Time Propagation Bridges C++20 Tasks and `std::execution`
+
+The three-symbol `<memory_resource>` slot solves C++20 call-time frame customization alongside two distinct designs in `std::execution`: explicit `std::allocator_arg_t` propagation on `std::execution::task` (Subsection 4.1) and deferred `connect()`-time allocation in Ian Petersen's `std::execution::function` model (Subsection 4.2).
+
+| Property | Per-Thread `<memory_resource>` Slot ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) + this design) | `std::allocator_arg_t` on `std::execution::task` ([P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html)) | `std::execution::function` + `get_frame_allocator` ([P4223R2](https://isocpp.org/files/papers/P4223R2.html)) |
+|---|---|---|---|
+| Allocation timing | At coroutine call (`operator new`) | At coroutine call (`operator new`) | At `connect()` via receiver environment |
+| Signature impact | None (`task<T>`) | `std::allocator_arg_t, Alloc` on customized coroutines | None (`function<Sig, Ts...>`) |
+| Separate `.cpp` and virtuals | Yes (`task<T>` stays one type) | Requires fixed `Alloc`; splits `task<T, Env>` if `Env` varies | Yes (`function` erases sender factory) |
+| Preconstructed objects | Fixed at call time (cannot rebind at launch) | Explicit at call site | Allocates at `connect()` |
+| Graphics device code (Compute Unified Device Architecture (`CUDA`) / Heterogeneous-Compute Interface for Portability (`HIP`)) | Not supported (coroutines) | Not supported (coroutines) | Intended ([P4223R2](https://isocpp.org/files/papers/P4223R2.html) Sec. 13.1; not yet run on device) |
+| Toolchain readiness | C++20 (`Clang` / `GCC` / `MSVC`) | C++26 (`task`) | C++26 library (`exec::function`); [D4471R0](https://isocpp.org/files/papers/D4471R0.html)/[D4481R0](https://isocpp.org/files/papers/D4481R0.html) not yet in compilers |
+
+*Table 2: Architectural trade-offs across the three frame-allocator approaches, showing where call-time C++20 `task<T>`, explicit `std::allocator_arg_t`, and `connect()`-time senders apply.*
+
+### 4.1 Dietmar K&uuml;hl's `std::allocator_arg_t` Model Keeps Allocations Explicit on Every Signature
+
+`std::execution::task` ([P3552R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3552r3.html) by Dietmar K&uuml;hl and Maikel Nadolski) and its allocator refinements ([P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html) by Dietmar K&uuml;hl; [P4453R1](https://isocpp.org/files/papers/P4453R1.html) by Dietmar K&uuml;hl and Lucian Radu Teodorescu) avoid ambient thread state and work in freestanding or interrupt-driven contexts without TLS. They also separate coroutine frame allocation (`operator new`) from child-environment allocation (`get_allocator` and `get_scheduler_allocator`).
+
+Under [P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html) Wording Change A, `promise_type::operator new` inspects the first coroutine parameter (its second parameter after `size_t size`, or third after `const This&` on member coroutines) for `std::allocator_arg_t` and rebinds any supplied allocator `Alloc` via `allocator_traits<Alloc>::rebind_alloc<U>`, while omitting `std::allocator_arg_t` constructs `allocator_type()` (`std::allocator<std::byte>` under default `env<>` in [`[exec.task]`](https://eel.is/c++draft/exec.task)). [P4453R1](https://isocpp.org/files/papers/P4453R1.html) initializes the task's `start_scheduler_type` (defaulting to `task_scheduler`) with `get_scheduler_allocator(ev)` at `start()` so the type-erased scheduler allocates its internal storage from the receiver environment, leaving coroutine frame allocation on `std::allocator_arg_t`.
+
+Passing a caller allocator down nested coroutines therefore adds `(std::allocator_arg, alloc)` to each coroutine parameter list, whereas per-thread `<memory_resource>` state leaves signatures unchanged:
+
+```cpp
+// A. std::execution::task with explicit std::allocator_arg_t (P3980R1)
+ex::task<int> read_frame(std::allocator_arg_t, pmr_alloc alloc, stream& s) {
     int hdr = co_await read_header(std::allocator_arg, alloc, s);
     co_return hdr + 1;
 }
 
-// B. ContextAwaitable task reading the per-thread slot (P4003R4)
-capy::task<int> read_frame(stream& s) {
+// B. C++20 task using <memory_resource> slot (launched via frame_allocator_guard)
+task<int> read_frame(stream& s) {
     int hdr = co_await read_header(s);
     co_return hdr + 1;
 }
 ```
 
-Both designs are valid trade-offs: `allocator_arg_t` keeps allocation explicit in every signature (at the cost of updating signatures and splitting `task<T, Environment>` types when `Environment` varies across libraries, per [P4089R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r1.pdf)), whereas `get_current_frame_allocator()` keeps one `task<T>` interface across libraries while relying on synchronous per-thread propagation.
+Both models represent clear trade-offs: `std::allocator_arg_t` makes allocation explicit per call while updating coroutine signatures (and splitting `task<T, Environment>` types when `Environment` varies across libraries per [P4089R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4089r1.pdf)), whereas `get_current_frame_allocator()` preserves uniform signatures on hosted platforms.
 
-### 4.2 Comparison With Ian Petersen's Deferred-Allocation Model (`P4223R2`, `D4471R0`, `D4481R0`, `D4482R0`)
+### 4.2 Ian Petersen's Deferred Model Allocates at `connect()` Without Ambient State
 
-In [P4223R2](https://isocpp.org/files/papers/P4223R2.html), Ian Petersen diagnoses the same interface goal: Virtual and separately compiled asynchronous functions must hide implementation structure while letting callers choose where frames live. His `std::execution::function` and `std::execution::get_frame_allocator` query (implemented in [`NVIDIA/stdexec#2040`](https://github.com/NVIDIA/stdexec/pull/2040) and crediting [P4003R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4003r3.pdf) and [P4172R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4172r1.pdf)) solve the timing problem inside the sender model by deferring allocation from call time to `connect()`:
+In [P4223R2](https://isocpp.org/files/papers/P4223R2.html), Ian Petersen targets the exact same signature goal for asynchronous interfaces and solves the timing problem inside `std::execution` by moving allocation from call time to `connect()`. His `std::execution::function` and `std::execution::get_frame_allocator` query (implemented in [`NVIDIA/stdexec#2040`](https://github.com/NVIDIA/stdexec/pull/2040) and crediting [P4003R3](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4003r3.pdf) and [P4172R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4172r1.pdf)) delay frame allocation until the caller connects a receiver. This handles preconstructed `function` objects cleanly, derives `noexcept` `connect()` contracts, and avoids C++20 coroutine frames for future graphics device targets ([P4223R2](https://isocpp.org/files/papers/P4223R2.html) Section 13.1 notes `exec::function` has not yet run in device code).
 
-- **Zero ambient state and preconstructed safety:** Constructing `std::execution::function<Sig, Ts...>` stores only curried arguments and a stateless factory. Connecting it queries `get_frame_allocator` on the receiver environment, so stored or moved objects allocate cleanly from the caller's chosen allocator with zero TLS.
-- **Noexcept `connect` contracts and coroutine-free design:** `std::execution::function` derives `connect` exception guarantees from the caller's allocator and avoids C++20 coroutine frames, targeting future GPU execution (`CUDA` and `HIP`, though `P4223R2` Section 13.1 notes `exec::function` has not yet run in device code).
-- **A forward C++29 roadmap for compiler-lowered bodies:** Petersen's companion drafts [D4471R0](https://isocpp.org/files/papers/D4471R0.html), [D4481R0](https://isocpp.org/files/papers/D4481R0.html), and [D4482R0](https://isocpp.org/files/papers/D4482R0.html) outline direct-style coroutine-less functions returning `std::execution::function`, typed-error `catch` blocks without exceptions, and an `operation_handle` calling convention with an async frame stack.
-
-Deferring allocation until `connect()` trades two engineering properties against C++20 coroutine propagation:
-
-1. **Current sender overhead vs. future compiler lowering:** Under C++26 `std::execution::function`, storing curried arguments and connecting type-erased operation states adds moves and indirect branches. In `D4481R0` Section 3.1, an inline-completing two-call cache miss executes `2,484` instructions on GCC 13.3 (`2,010` on Clang 18.1) versus `732` synchronous instructions (`589` on Clang). In companion report `P4240R0`, [`demo_4_allocators_and_telemetry.cpp`](https://github.com/cppalliance/corosio/blob/5eb259f64974d9de9290e36d2f1e6480b5f9f494/example/execution/demo_4_allocators_and_telemetry.cpp#L944-L1042) measures 6,400 loopback socket reads on Windows Release builds (Clang 22.1, WinLibs GCC 16.2, and MSVC 14.51 with `capy::get_recycling_memory_resource()`). The connected operation state (`sizeof(op_r)`) takes `208-216` bytes with default `std::allocator` and `232-240` bytes with polymorphic-memory-resource (PMR) `get_frame_allocator`, compared with an `8`-byte `capy::task` handle (plus its separately allocated frame and 8-byte footer). `exec::function` executes `1,934-2,098` ns/op when erased per batch (`1,954.1` ns/op on MSVC vs. `1,970.6` ns/op for `capy::task`) and `1,973-2,215` ns/op when erased per operation, while `capy::task` runs in `1,912-2,030` ns/op. `D4481R0`'s `operation_handle` prototype cuts that GCC miss count to `779` instructions (`684` on Clang), pending compiler support across GCC, Clang, and MSVC.
-2. **Existing C++20 `coroutine_handle` compatibility and direct bridging:** `D4471R0` defines a coroutine-less lowering without `promise_type` or `std::coroutine_handle`. Meanwhile, [`corosio_exec.hpp`](https://github.com/cppalliance/corosio/blob/5eb259f64974d9de9290e36d2f1e6480b5f9f494/example/execution/corosio_exec.hpp#L943-L982) already bridges both worlds bidirectionally: It reads `exec::get_frame_allocator` into `set_current_frame_allocator()` via an RAII `tls_guard` before calling socket coroutines, and `await_sender` exports the coroutine's `frame_allocator` back through `exec::get_frame_allocator` so awaited `exec::function` operations reuse the same stack arena with zero global allocations.
-
-Standardizing `get_current_frame_allocator()` and `set_current_frame_allocator()` serves C++20 coroutine ecosystems on shipping compilers today while aligning with `std::execution::get_frame_allocator` across mixed pipelines.
+Petersen's companion drafts [D4471R0](https://isocpp.org/files/papers/D4471R0.html), [D4481R0](https://isocpp.org/files/papers/D4481R0.html), and [D4482R0](https://isocpp.org/files/papers/D4482R0.html) outline compiler-lowered direct-style coroutines without `promise_type` or `std::coroutine_handle` (Section 6.3 of `D4471R0`), typed-error `catch` blocks without exceptions, and an `operation_handle` calling convention. In hand-written GCC 13.3 experiments, `operation_handle` cuts an inline-completing two-call cache miss from `2,484` instructions in `P4223R2` (`2,057` for a hand-written sender) to `779` instructions ([D4481R0](https://isocpp.org/files/papers/D4481R0.html) Section 3.1). Because those compiler extensions are not yet in GCC, Clang, or MSVC and apply to `std::execution::function` rather than C++20 `coroutine_handle` code, `<memory_resource>`'s slot serves C++20 coroutines today while sender-awaitable adapters bridge cleanly by reading `get_frame_allocator` into `set_current_frame_allocator()` before calling child coroutines.
 
 ---
 
-## 5. Expected Objections
+## 5. Call-Time Propagation Bounds Synchronous Windows, Raw Resumption, and Unloaded Plugins
 
-This section addresses five committee questions using the platform mechanics and benchmarks presented above.
+Five practical limits bound per-thread `<memory_resource>` customization:
 
-### "Why not reuse `std::pmr::get_default_resource()` instead of adding a new slot?"
+1. **Preconstructed tasks and argument suspension:** Calling `auto t = my_task();` before installing a guard (or suspending inside an argument via `co_await run(alloc)(make_task(co_await read_arg()))`) runs `operator new` outside the guard window and reads whatever slot was active at construction time.
+2. **Direct `std::coroutine_handle<>::resume()`:** Resuming a raw handle without saving and restoring the slot leaves any inner `set_current_frame_allocator()` write active on the thread; deallocation stays safe because `operator delete` reads the frame footer.
+3. **Active guards across `co_await`:** Leaving a `frame_allocator_guard` active across a suspension point risks restoring Thread A's saved pointer onto Thread B, and wrapping throwing `.resume()` calls on MSVC optimization level `/O2` requires `try`/`catch` because MSVC treats `__builtin_coro_resume` as non-throwing ([`coro_chain.hpp`](https://github.com/cppalliance/capy/blob/ccb7fc312991ea738f6c1e77bce5d1729884d70e/include/boost/capy/ex/coro_chain.hpp#L379-L381)).
+4. **Dynamically unloaded plugin resources (`FreeLibrary` / `dlclose`):** Any `std::pmr::memory_resource` whose virtual-function table sits in a loaded plugin must remain mapped until every coroutine frame referencing it in its footer is destroyed.
+5. **`FlsAlloc` exhaustion and freestanding targets:** Exhausting all `4,080` Windows FLS indices substitutes the default allocator (`nullptr`), and freestanding interrupt handlers without per-thread storage use `std::allocator_arg_t` ([P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) Section 8).
 
-As Section 3.2 notes, `std::pmr::get_default_resource()` stores one process-wide atomic pointer (`stl/src/memory_resource.cpp`). Caller frame allocators (such as monotonic stack buffers or thread-local arenas) can be unsynchronized or scoped to short launch windows (`run`, `run_async`). Mutating the global default resource would hijack unrelated `std::pmr::vector` or `std::pmr::string` allocations on every thread, whereas `get_current_frame_allocator()` isolates coroutine frame allocator customization per thread.
-
-### "Does this three-symbol `<memory_resource>` facility depend on adopting the rest of `P4003R4`?"
-
-No. Any C++20 coroutine task type, third-party launcher, or `corosio_exec` bridge can adopt `std::pmr::get_current_frame_allocator()`, `std::pmr::set_current_frame_allocator()`, and `std::pmr::frame_allocator_guard` standalone. `P4003R4` builds its `await_context` propagation on top of this shared slot.
-
-### "A standard thread-local slot leaks if someone calls `std::coroutine_handle<>::resume()` directly."
-
-Yes. Calling raw `.resume()` without a save/restore wrapper leaves inner slot writes active on the calling thread (Section 3.4). Frame deallocation stays memory-safe via the footer pointer, and compliant launchers and bridges enforce save/restore around `.resume()`.
-
-### "Adding a global thread-local slot in `<memory_resource>` burdens freestanding or embedded platforms."
-
-`std::pmr` is already part of the hosted library surface alongside `std::pmr::get_default_resource()`. Freestanding or interrupt-reentrant coroutines never link `<memory_resource>` and use `std::allocator_arg_t` ([P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf) Section 8) without touching per-thread storage.
-
-### "Windows `/MD` DLL calls are slow, and `/MT` DLLs will not share the slot."
-
-Under `/MD`, one `TlsGetValue` / `TlsGetValue2` call in the shared standard-library DLL reads a single Thread Environment Block (`TEB`) slot, matching `std::pmr::get_default_resource()`'s cost model with zero heap slabs or `DllMain` thread-detach hooks. Cross-DLL `/MT` builds already isolate `std::pmr::new_delete_resource()`, `std::pmr::get_default_resource()`, and `std::error_category`, making cross-DLL `/MT` C++ object sharing invalid independent of frame allocators.
+Documenting these five rules establishes the exact safety boundary for callers and library authors.
 
 ---
 
 ## 6. Conclusion
 
-Cross-library coroutine frame allocator customization does not need generic template slot registries, dynamic initializer tables, per-thread heap blocks, or custom IR intrinsics. On static executables and Unix shared libraries marked with default symbol visibility, `constinit thread_local` already coalesces across shared-library boundaries, and Clang 17 and Clang 19 resolved coroutine TLS hoisting. Only Windows DLLs split inline `thread_local` (`C2492`), and one opaque `TlsAlloc` index inside a shared standard-library `/MD` DLL solves `/MD` sharing using the binary-compatibility model shipped for `std::pmr::get_default_resource()`.
+Keeping `std::allocator_arg_t` out of C++20 coroutine signatures does not require new compiler intrinsics or core-language changes. Adding `get_current_frame_allocator()`, `set_current_frame_allocator()`, and `frame_allocator_guard` to `<memory_resource>` separates synchronous call-time `operator new` lookup from cross-suspension `await_context` storage, letting Unix shared libraries coalesce an inline variable while Windows `/MD` isolates one `FlsAlloc` index with safe fallback to the default allocator.
 
-Two complementary models occupy adjacent parts of the design space. `std::allocator_arg_t` on `std::execution::task` keeps allocators explicit at every call site while threading parameters and splitting `Environment` types, and `connect`-time deferred allocation handles preconstructed operations and future GPU execution for `std::execution::function` as compiler support matures. Standardizing `std::pmr::get_current_frame_allocator()`, `std::pmr::set_current_frame_allocator()`, and `std::pmr::frame_allocator_guard` alongside [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) or standalone in `<memory_resource>` gives C++20 coroutine libraries portable allocator customization on shipping toolchains while bridging to `std::execution::get_frame_allocator`, and leaves GCC, MSVC, and LLVM free to close remaining inline-TLS caching and post-`CoroElide` DSE gaps on standard `constinit thread_local`.
+Standard-library implementers can ship the three-symbol `<memory_resource>` surface alongside [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) for immediate C++20 coroutine library interoperation, while `std::allocator_arg_t` ([P3980R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p3980r1.html)) serves explicit call sites and freestanding code, and Ian Petersen's `connect`-time deferral ([P4223R2](https://isocpp.org/files/papers/P4223R2.html), [D4471R0](https://isocpp.org/files/papers/D4471R0.html), [D4481R0](https://isocpp.org/files/papers/D4481R0.html)) provides a complementary path for `std::execution` senders and adapters bridging `get_frame_allocator`.
 
 ---
 
@@ -269,8 +226,8 @@ Coroutine-native I/O and `std::execution` are complementary. Each serves the dom
 
 The author has published Boost libraries and has a stake in the project's success.
 
-This paper uses AI.
+This analysis relies on published WG21 papers, compiler source and issue trackers (LLVM, Clang, GCC, Microsoft STL), and Windows and Unix linking documentation rather than a patched standard-library prototype.
 
-This analysis relies on published WG21 papers, compiler issue trackers and source trees (LLVM, Clang, GCC, Microsoft STL), [Boost.Capy](https://github.com/cppalliance/capy) commit `ccb7fc312991ea738f6c1e77bce5d1729884d70e`, and [Boost.Corosio](https://github.com/cppalliance/corosio) commit `5eb259f64974d9de9290e36d2f1e6480b5f9f494` rather than a patched standard-library prototype.
+This paper uses AI.
 
 This paper asks for nothing.
