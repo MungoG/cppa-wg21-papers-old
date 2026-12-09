@@ -18,6 +18,8 @@ Public library ecosystems across fifteen programming languages grow fast and com
 
 C++ has a large developer base, yet most teams still compile third-party source inside their own builds or manage Git submodules, growth in `vcpkg` and `Conan Center` is slowing, and C++ is absent from major 2026 AI SDK rosters. Registry records from Rust, JavaScript, TypeScript, Java, Zig, and five control languages show that `async` syntax alone does not accelerate library growth, while networking libraries thrive inside an open ecosystem when one shared async contract and low-friction dependency installation exist. Standardizing only a minimal async contract for coroutines alongside ergonomic package tooling lets the C++ ecosystem build and compose networking, HTTP, and application libraries without standardizing networking or I/O in ISO C++.
 
+The intent of this paper is to highlight specific needs of the C++ library ecosystem, provide an empirical basis for understanding those needs, and, in doing so, inform future technical discussions and prioritisation within WG21.
+
 ## Revision History
 
 ### R0: December 2026
