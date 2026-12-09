@@ -477,8 +477,8 @@ Every accepted sender also includes `set_stopped()` on chain abandonment, and ad
 ```cpp
 namespace ex = std::execution;
 
-auto [ec] = co_await read_op{};     // as a ContextAwaitable
-ex::sync_wait(                      // as a P2300 sender
+auto [ec] = co_await read_op{};           // as a ContextAwaitable
+std::this_thread::sync_wait(              // as a P2300 sender
     ex::then(read_op{}, on_read));
 ```
 
