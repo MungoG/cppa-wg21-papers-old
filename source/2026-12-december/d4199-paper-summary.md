@@ -10,15 +10,15 @@ reply-to:
 
 ## Abstract
 
-Fifteen papers put C++ async designs to the test in real compilers and real codebases, shipping faster coroutines, zero-allocation socket bridges, and clear lessons from the October C++26 ISO ballot.
+Sixteen papers put C++ async and allocator designs to the test in real compilers and real codebases, shipping faster coroutines, zero-allocation socket bridges, and clear lessons from the October C++26 ISO ballot.
 
-This paper summarizes 15 papers published in the December 2026 mailing. It is a reading guide: an executive summary that identifies the logical series within the collection, describes what each series delivers, and provides individual summaries of every paper. It asks for nothing.
+This paper summarizes 16 papers published in the December 2026 mailing. It is a reading guide: an executive summary that identifies the logical series within the collection, describes what each series delivers, and provides individual summaries of every paper. It asks for nothing.
 
 ## Revision History
 
 ### R1: December 2026
 
-- Rebuilt as a reading guide to the 15 papers in the December 2026 mailing.
+- Rebuilt as a reading guide to the 16 papers in the December 2026 mailing.
 - Rewrote summaries into short, plain-English paragraphs with inline `isocpp.org` links, moved `## Disclosure` after `## Conclusion`, and removed the separate `## References` list.
 
 ### R0: August 2026
@@ -49,9 +49,9 @@ Real socket demos over Boost.Corosio and `NVIDIA/stdexec` show how one bridge he
 
 ### What the C++26 ISO Ballot Teaches About Standards Governance
 
-Three papers - [P4183R0](https://isocpp.org/files/papers/P4183R0.pdf), [P4184R0](https://isocpp.org/files/papers/P4184R0.pdf), and [P4420R0](https://isocpp.org/files/papers/P4420R0.pdf) - examine why C++26 cleared the March plenary 114 to 12 and then failed its October 2026 ISO ballot. One paper shows how 100% unanimity customs on national mirror panels turn an 11-to-1 majority into an abstention, magnifying large corporate delegations in WG21 rooms.
+Four papers - [P4183R0](https://isocpp.org/files/papers/P4183R0.pdf), [P4184R0](https://isocpp.org/files/papers/P4184R0.pdf), [P4420R0](https://isocpp.org/files/papers/P4420R0.pdf), and [P4509R0](https://isocpp.org/files/papers/P4509R0.pdf) - examine why C++26 cleared the March plenary 114 to 12 and then failed its October 2026 ISO ballot. One paper shows how 100% unanimity customs on national mirror panels turn an 11-to-1 majority into an abstention, magnifying large corporate delegations in WG21 rooms.
 
-A companion defense of ISO compares multi-year features such as static reflection and linear algebra against late or unstaged additions, offering four practical reforms inside ISO rules instead of leaving ISO. A third study inspects five public Bloomberg repositories spanning millions of lines to show how prebuilt C++03 constraints shaped standard library decisions and why National Body review keeps C++ portable worldwide.
+A companion defense of ISO compares multi-year features such as static reflection and linear algebra against late or unstaged additions, offering four practical reforms inside ISO rules instead of leaving ISO. Two companion studies inspect millions of lines of public Bloomberg code and twenty years of ballot records to trace how C++98 arena-pointer and prebuilt C++03 rules shaped allocators, narrow-contract `noexcept`, trivial relocation, and coroutines, and why sovereign National Body votes keep C++ portable worldwide.
 
 ### Three Levels of Value Across the Collection
 
@@ -59,7 +59,7 @@ Each paper delivers an immediate, concrete asset on its own: a Compiler Explorer
 
 Each group of papers connects those pieces into a bigger answer: why C++ async libraries struggle to compose, how one 8-byte task model solves execution and allocation together, how existing C++17 and sender codebases interoperate today, and how ISO voting protects the global standard.
 
-Together, all fifteen papers make one practical case for C++: developers and committee members can ship fast, composable coroutine I/O and clean standard boundaries today by building on small, tested interfaces instead of complex all-or-nothing frameworks.
+Together, all sixteen papers make one practical case for C++: developers and committee members can ship fast, composable coroutine I/O and clean standard boundaries today by building on small, tested interfaces instead of complex all-or-nothing frameworks.
 
 ### Reading Guide
 
@@ -67,7 +67,7 @@ Practitioners looking for working C++20 code to try today should start with P400
 
 Library designers and committee reviewers evaluating `std::execution::task` should begin with P4045R0 for the 15-language comparison and real benchmark numbers, then read P4007R4 and P4089R2 for the specific C++26 ABI issues.
 
-National Body delegates and team leads following C++26 stabilization should open with P4184R0 for the case study on mature versus rushed features, then read P4183R0 and P4420R0 for the ballot math and industrial context.
+National Body delegates and team leads following C++26 stabilization should open with P4184R0 for the case study on mature versus rushed features, then read P4183R0, P4420R0, and P4509R0 for the ballot math, industrial context, and three-decade allocator history.
 
 ## 2. Individual Papers
 
@@ -221,19 +221,29 @@ Drawing on LLVM, GCC, and Windows linker internals, the paper explains how Unix 
 
 C++ developers get clean, readable coroutine signatures and full arena control over frame memory without waiting for future compiler ABI changes.
 
+### 2.16. [P4509R0](https://isocpp.org/files/papers/P4509R0.pdf) - Three Decades of BDE Allocator Rules in ISO C++
+
+*By Vinnie Falco - December 8, 2026*
+
+Returning a `std::pmr` container from a function like `parse_json` still forces the caller to own the memory arena in an outer scope, because `polymorphic_allocator` borrows a raw pointer under late-1990s Bloomberg `bslma` C++98 rules. Production code in Boost.JSON solved that lifetime problem in 2020 with `storage_ptr`, a single 8-byte smart pointer over `memory_resource` that supports both shared arena return by value and constant-time monotonic destruction.
+
+Tracing public BDE repositories, room polls, and six admissions by Bloomberg authors from 2005 through 2026 connects those same C++98 arena and throwing-assert rules to linear-time cross-arena move assignment, `noexcept(false)` on 1,053 narrow-contract standard functions, `allocator_arg_t` tags in `std::execution::task`, and the P2786R13 trivial relocation conflict. While early C++11 removal comments were closed in committee rooms, comments from six National Bodies on the C++26 ballot led WG21 at Kona to pull P2786R13 before a broken ABI could ship.
+
+Reviewers and library authors get a clear twenty-year map separating the sound `memory_resource` interface from legacy handle rules, alongside hard ballot proof of how equal national votes at SC 22 protect C++ worldwide.
+
 ## 3. Conclusion
 
-This reading guide covers 15 papers from the December 2026 mailing. The author hopes it helps the reader find the papers most relevant to their work and interests.
+This reading guide covers 16 papers from the December 2026 mailing. The author hopes it helps the reader find the papers most relevant to their work and interests.
 
 ## Disclosure
 
 The author provides information and serves at the pleasure of the committee.
 
-The author is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, and Boost.URL, along with conditionally accepted Boost.Capy and Boost.Corosio. The author authored or co-authored all fifteen summarized papers in the December 2026 mailing; Mungo Gill, Steve Gerbino, Ville Voutilainen, Nina Dinka Ranns, Harry Bott, and Klemens Morgenstern appear as co-authors on individual papers where listed.
+The author is President of The C++ Alliance, which funds GCC and Clang compiler engineering and sponsors Boost libraries including Boost.Beast, Boost.JSON, and Boost.URL, along with conditionally accepted Boost.Capy and Boost.Corosio. The author authored or co-authored all sixteen summarized papers in the December 2026 mailing; Mungo Gill, Steve Gerbino, Ville Voutilainen, Nina Dinka Ranns, Harry Bott, and Klemens Morgenstern appear as co-authors on individual papers where listed.
 
 One limitation of this guide is that it summarizes pre-mailing December 2026 drafts stored in the repository on December 8, 2026 rather than post-mailing published PDFs.
 
-Methodology: Source paper front matter, metrics, and cross-references were inspected directly from the fifteen December 2026 drafts on December 8, 2026.
+Methodology: Source paper front matter, metrics, and cross-references were inspected directly from the sixteen December 2026 drafts on December 8, 2026.
 
 The author used machine-assisted drafting to generate the individual paper summaries, compile the aggregate executive summary, verify citations, and tighten prose.
 
