@@ -2583,12 +2583,14 @@ class counting_scope
             try {
                 local_ex.post(std::move(c));
             } catch (...) {
+                auto* s = scope_;
+                auto* mr = mr_;
                 std::ignore = c.release();
                 {
                     Task dead(std::move(task_));
                 }
-                std::pmr::polymorphic_allocator<>(mr_).delete_object(this);
-                scope_->count_.fetch_sub(1, std::memory_order_relaxed);
+                std::pmr::polymorphic_allocator<>(mr).delete_object(this);
+                s->count_.fetch_sub(1, std::memory_order_relaxed);
                 throw;
             }
         }
@@ -3313,6 +3315,9 @@ inline void run_all(inline_context& ctx)
 #elif defined(__GNUC__)
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-parameter"
+#elif defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4100)
 #endif
     run_async(ex)(server_main());
 
@@ -3324,6 +3329,8 @@ inline void run_all(inline_context& ctx)
 #pragma clang diagnostic pop
 #elif defined(__GNUC__)
 #pragma GCC diagnostic pop
+#elif defined(_MSC_VER)
+#pragma warning(pop)
 #endif
 
     int async_out = 0;

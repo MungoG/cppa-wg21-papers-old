@@ -1019,7 +1019,8 @@ void run() {
         auto [v] = sync_wait(std::move(sndr)).value();
         std::variant<std::tuple<row>, std::tuple<int>>
             result = query_database_sync(stmt);
-        assert(v.index() == 0 && result.index() == 0);
+        assert(std::holds_alternative<std::tuple<row>>(v) &&
+            std::holds_alternative<std::tuple<row>>(result));
     }
 
     // 8.2 stopped_as_optional
