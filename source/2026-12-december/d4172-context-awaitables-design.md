@@ -233,7 +233,7 @@ In a server loop (accept, read, parse, write), the same coroutines run with the 
 
 ### 7.1 `run_async`
 
-Synchronous code launches the first coroutine with `run_async` (see [P4035R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r1.pdf)):
+Non-coroutine code (or any caller detaching a task) launches a coroutine asynchronously with `run_async` ([P4035R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r1.pdf) Section 6):
 
 ```cpp
 int main()
@@ -244,15 +244,15 @@ int main()
 }
 ```
 
-The two-call syntax `run_async(ex)(task())` is required by C++20 `operator new` timing ([P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf)): The first call installs the environment and frame allocator; the second call allocates and starts the coroutine. Optional completion and error handlers make the launch structured.
+`run_async` acquires an executor work guard, dispatches the coroutine onto the executor, and returns immediately; `ctx.run()` then drives the queued work. The two-call syntax `run_async(ex)(task())` is required by C++20 `operator new` timing ([P4127R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4127r0.pdf)): The first call installs the environment and frame allocator; the second call allocates and starts the coroutine. Optional completion and error handlers prevent silent result or exception loss even though the launch is detached.
 
 ### 7.2 `run`
 
-Inside a coroutine, `co_await run(ex, token, alloc)(subtask())` switches executor, stop token, or frame allocator for a lexical subtask. The parent suspends until the child finishes.
+Inside a coroutine, `co_await run(ex, token, alloc)(subtask())` is the structured default for switching executor, stop token, or frame allocator on a lexical subtask. The parent suspends until the child finishes.
 
 ### 7.3 Dynamic Scopes (`counting_scope`)
 
-Critics sometimes point to fire-and-forget `run_async(ex)(task())` and argue that coroutines lack structured concurrency. That confuses the synchronous `main()` escape hatch ([P4035R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r1.pdf)) with the concurrency primitives. A dynamic `counting_scope` is built directly from `root_work_base`, `coro_chain`, `await_context`, and `Executor::post(work_item&&)`:
+Critics sometimes point to fire-and-forget `run_async(ex)(task())` and argue that coroutines lack structured concurrency. That confuses the explicit unstructured escape hatch ([P4035R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r1.pdf) Section 6) with the structured concurrency primitives. A dynamic `counting_scope` is built directly from `root_work_base`, `coro_chain`, `await_context`, and `Executor::post(work_item&&)`:
 
 ```cpp
 class counting_scope

@@ -123,7 +123,7 @@ if (token.stop_requested())
 
 ### 3.4 How to Launch
 
-A regular function cannot `co_await` (see [P4035R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r1.pdf) for escape hatches). A launch function starts the chain and binds the executor, optional stop token, and optional frame allocator:
+A regular function cannot `co_await`, so non-coroutine code starts a chain with an explicit launch escape hatch ([P4035R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r1.pdf) Section 6) that binds the executor, optional stop token, and optional frame allocator:
 
 ```cpp
 run_async(ex)(my_coroutine());
@@ -425,7 +425,7 @@ auto result = co_await when_any(std::move(reads));
 
 ### 5.1 Structured Scopes Build on `work` and `chain`
 
-Fire-and-forget `run_async(ex)(task())` is only the synchronous `main()` boundary (like `sync_wait`; see [P4035R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r1.pdf)). Dynamic structured concurrency primitives such as `counting_scope` build directly on `root_work_base`, `coro_chain`, `await_context`, and `Executor::post(work_item&&)` - with zero trampoline coroutine frames, automatic `stop_token` propagation, and root-downward unwinding on shutdown, detailed in [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) Section 7.3.
+In Capy, `co_await run(...)` is the structured default, while `run_async` is an explicit unstructured escape hatch for non-coroutine entry points and detached launches ([P4035R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4035r1.pdf) Section 6). Dynamic structured concurrency primitives such as `counting_scope` build directly on `root_work_base`, `coro_chain`, `await_context`, and `Executor::post(work_item&&)` - with zero trampoline coroutine frames, automatic `stop_token` propagation, and root-downward unwinding on shutdown, detailed in [P4172R2](https://isocpp.org/files/papers/P4172R2.pdf) Section 7.3.
 
 ## 6. Why Not `std::execution::as_awaitable`?
 
