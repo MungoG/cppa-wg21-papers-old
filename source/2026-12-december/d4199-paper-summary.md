@@ -131,9 +131,9 @@ Surveying nine C++ coroutine libraries shows seven keep a single task type param
 
 Validating async capabilities at `co_await` boundaries instead of baking environments into return types keeps `task` types unified and binary-compatible across independent C++ libraries.
 
-### 2.7. [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf) - A Universal Continuation Model
+### 2.7. [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf) - Consuming Awaitables Without a Coroutine Frame
 
-*By Vinnie Falco and Klemens Morgenstern - December 8, 2026*
+*By Vinnie Falco and Klemens Morgenstern - December 9, 2026*
 
 Today, any C++20 sender pipeline or callback wrapper that waits on an awaitable must heap-allocate an extra trampoline coroutine frame just to hold a resumable handle. Earlier attempts to fake coroutine frame layouts in user code broke under Clang optimizations, ARM64 pointer authentication, and 32-bit x86 calling conventions.
 

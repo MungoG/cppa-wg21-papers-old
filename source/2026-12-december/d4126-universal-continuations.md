@@ -1,5 +1,5 @@
 ---
-title: "A Universal Continuation Model"
+title: "Consuming Awaitables Without a Coroutine Frame"
 document: P4126R2
 date: 2026-12-09
 intent: info
@@ -19,7 +19,7 @@ System-level asynchronous I/O completes by calling `resume()` on a `std::corouti
 
 ### R2: December 2026
 
-- Clarified the core purpose in the Abstract and Section 1 around system-level I/O completion (`on_os_completion`), and moved the `std::frame_cb` class synopsis and complete `awaitable_op_state::start()` example ahead of the compiler ABI analysis.
+- Changed title from "A Universal Continuation Model" to "Consuming Awaitables Without a Coroutine Frame", clarified the system-level I/O purpose (`on_os_completion`), and added BDE callback and sender integration examples ahead of the compiler ABI analysis.
 - Replaced the fixed two-pointer `callback_frame` layout model with an opaque `std::frame_cb` base class and compile-time `std::frame_cb_target` binder implemented as `capy::frame_cb` in Boost.Capy.
 - Added pre-frame ABI space considerations ([GCC Bug 94794](https://gcc.gnu.org/bugzilla/show_bug.cgi?id=94794)), transfer lifetime rules, outbound stack-frame limits, and standard-library impact grounded in `[exec]` and `[coroutine.handle]`.
 - Decoupled C++17 `work_node` queueing ([P4003R4](https://isocpp.org/files/papers/P4003R4.pdf)) from `std::frame_cb` so C++17 codebases such as Bloomberg BDE ([P4435R0](https://isocpp.org/files/papers/P4435R0.pdf)) compile against pre-coroutine headers.
@@ -99,7 +99,54 @@ public:
 }
 ```
 
-In a leaf operation state sketch (adapted from `root_work_base` in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) and `awaitable_op_state` in [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) for a `void`-returning `await_suspend` and a movable value result), the caller embeds the child awaitable and receiver in one immovable object. Calling `start()` passes `this->handle()` directly to `await_suspend`:
+### 2.1 Callback Callers and Incremental Adoption in BDE
+
+Large callback-based codebases such as Bloomberg's Basic Development Environment (BDE) face function coloring when adopting C++20 coroutines ([P2024R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2020/p2024r0.pdf)). Turning a low-level I/O function into a coroutine normally forces callers above it to become coroutines too, which is impractical across thousands of existing `bsl::function` interfaces.
+
+Deriving a small callback object from `std::frame_cb` stops viral coroutine signatures at the component boundary and enables incremental adoption ([P4435R0](https://isocpp.org/files/papers/P4435R0.pdf)). Shown for a `void`-returning `await_suspend` and a value-returning `await_resume()`, `callback_waiter` needs `<coroutine>` alone:
+
+```cpp
+template<class Awaitable, class Callback>
+struct callback_waiter final : private std::frame_cb {
+    Awaitable aw_;
+    Callback cb_;
+
+    static void on_resume(std::frame_cb* p) {
+        auto* self = static_cast<callback_waiter*>(p);
+        self->cb_(self->aw_.await_resume());
+    }
+
+    static void on_destroy(std::frame_cb*) noexcept {}
+
+    callback_waiter(Awaitable aw, Callback cb)
+        : std::frame_cb(
+            std::frame_cb_target<&on_resume, &on_destroy>{})
+        , aw_(std::move(aw))
+        , cb_(std::move(cb)) {}
+
+    void start() {
+        if (aw_.await_ready()) {
+            on_resume(this);
+            return;
+        }
+        aw_.await_suspend(this->handle()); // reactor receives h
+    }
+};
+```
+
+A non-coroutine caller declares `callback_waiter` directly on the stack or inside a connection object with zero heap allocation:
+
+```cpp
+callback_waiter op{sock.read_some(buf), [&](auto res) { /* use bytes */ }};
+op.start();
+ioc.run(); // on_os_completion(h) calls h.resume() -> op.on_resume()
+```
+
+When an asynchronous entry point returns before I/O completes, as in BDE's [`demo_2_callback_bridge.cpp`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/example/bde/demo_2_callback_bridge.cpp#L168) ([P4435R0](https://isocpp.org/files/papers/P4435R0.pdf)), the bridge constructs that single callback object in the caller's `bslma::Allocator` arena, preserving existing `bsl::function` signatures with zero helper coroutine frame.
+
+### 2.2 Sender Integration Without a Helper Coroutine
+
+The same base class connects an awaitable to a `std::execution` receiver. In a leaf operation state sketch (adapted from `root_work_base` in [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) and `awaitable_op_state` in [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf) for a `void`-returning `await_suspend` and a movable value result), `std::execution::connect` returns an immovable object owned inline by the parent sender or caller. Calling `start()` passes `this->handle()` directly to `await_suspend`:
 
 ```cpp
 template<class Awaitable, class Receiver>
@@ -153,6 +200,8 @@ struct awaitable_op_state final : private std::frame_cb {
 ```
 
 When `on_os_completion` later calls `h.resume()`, control enters `on_resume` on that declared object with zero helper coroutine allocation. Because `on_resume` and `on_destroy` are members of `awaitable_op_state`, `static_cast<awaitable_op_state*>(p)` is well-formed under `private` inheritance ([`[expr.static.cast]`](https://eel.is/c++draft/expr.static.cast)) without requiring standard layout. Boost.Capy's [`root_work_base`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/root_promise_base.hpp#L246) extends the same pattern to `bool`-returning and handle-returning `await_suspend` as well as two-argument _ContextAwaitable_ `await_suspend(this->handle(), &env_)`. When `await_suspend` returns a non-noop handle, `root_work_base` resumes it through [`safe_resume`](https://github.com/cppalliance/capy/blob/f32b0d1b5642bf663a7a382fed45a93feb31d70c/include/boost/capy/ex/coro_chain.hpp#L58) so the caller's thread-local allocator state stays intact.
+
+### 2.3 Handle Contract and Lifetime Rules
 
 Six handle invariants and two runtime rules define the contract for `h = handle()`:
 
