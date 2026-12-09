@@ -167,6 +167,3 @@ This paper accompanies [P4183R0](https://isocpp.org/files/papers/P4183R0.pdf) an
 Methodology: Source checks cover Bloomberg's public GitHub repositories fetched in November and December 2026 (`426e7581` in `bloomberg/bde`, `7e382028` in `bloomberg/bde-tools`, `a03bd7b4` in `bloomberg/bde_verify`, `2a547cbc` in `bloomberg/ntf-core`, and `129f3536` in `bloomberg/blazingmq`), and ISO and WG21 texts were verified on December 5, 2026.
 
 The author used machine-assisted drafting to verify citations and tighten prose.
-
-This paper asks for nothing.
-

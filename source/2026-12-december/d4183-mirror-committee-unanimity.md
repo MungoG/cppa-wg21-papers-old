@@ -79,5 +79,3 @@ This paper accompanies [P4184R0](https://isocpp.org/files/papers/P4184R0.pdf) an
 Methodology: Primary ISO Directives and WG21 texts were inspected and verified on December 5, 2026.
 
 The author used machine-assisted drafting to verify citations and tighten prose.
-
-This paper asks for nothing.

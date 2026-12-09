@@ -86,5 +86,3 @@ This paper accompanies [P4183R0](https://isocpp.org/files/papers/P4183R0.pdf) an
 Methodology: Linked ISO Directives and WG21 documents were inspected and verified on December 6, 2026.
 
 The author used machine-assisted drafting to verify citations and tighten prose.
-
-This paper asks for nothing.

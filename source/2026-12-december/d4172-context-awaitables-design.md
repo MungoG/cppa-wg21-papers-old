@@ -25,7 +25,7 @@ Read P4003R4 first for the vocabulary and protocol; read this paper when you nee
 * Aligned protocol names with Capy: _IoAwaitable_ to _ContextAwaitable_, _IoRunnable_ to _ContextRunnable_, `io_env` to `await_context`, `io_awaitable_promise_base` to `context_awaitable_promise_base`, and `get_cached_frame_allocator` / `set_cached_frame_allocator` to `get_current_frame_allocator` / `set_current_frame_allocator`.
 * Replaced `continuation` in Section 5.3 with the unified `work` and `chain` layer (`work_node`, `work_item`, `work_queue`, `coro_chain`, `chain_state`, `root_promise_base`, `root_work_base`), decoupled standalone C++17 `work_node` from opaque `frame_cb` ([P4126R2](https://isocpp.org/files/papers/P4126R2.pdf)), documented `safe_resume` in non-coroutine `root_work_base` bridges, and updated _Executor_ to `dispatch(coro_chain&&)` and `post(work_item&&)`.
 * Updated `counting_scope`, `any_read_stream`, and `context_awaitable_promise_base` listings to match Capy, and expanded Section 11.3 domain coverage with Corosio file I/O, local sockets, WolfSSL, and signals.
-* Moved Disclosure to the end, removed References, replaced footnote citations with inline links, and compressed prose for ESL readers.
+* Moved Disclosure to the end, removed References, replaced footnote citations with inline links, aligned Section 2 and Section 11 with informational scope, and compressed prose for ESL readers.
 
 ### R1: May 2026 (pre-Brno mailing)
 
@@ -39,13 +39,13 @@ Read P4003R4 first for the vocabulary and protocol; read this paper when you nee
 
 This paper records the design decisions behind [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), implemented in [Capy](https://github.com/cppalliance/capy) and [Corosio](https://github.com/cppalliance/corosio).
 
-## 2. Why Standardize
+## 2. Why a Shared Protocol
 
 [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf) defines a **narrow waist**: agreement on how coroutine tasks start, suspend with an execution environment, cancel, allocate frames, and queue work safely. It does not specify sockets, TLS, DNS, or buffer sequences. It gives higher layers a shared foundation so libraries compose across vendors.
 
 Without a shared waist, every library invents its own task type and environment. An HTTP framework built on one model cannot compose with database drivers or RPC stacks built on another. Wrong vocabulary also hardens quickly: Threading `allocator_arg_t` through every public coroutine signature is hard to undo once shipped (Section 8.1).
 
-Leaving this vocabulary to the ecosystem has already been tested. [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) has existed for over twenty years, yet no shared coroutine execution protocol emerged across C++ networking libraries. Standardizing the narrow waist solves that coordination problem.
+Leaving each library to define its own model has already been tested. [Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) has existed for over twenty years, yet no shared coroutine execution protocol emerged across C++ networking libraries. A vendor-neutral narrow waist solves that coordination problem across independent libraries.
 
 Historical context on committee networking priorities appears in [P0592R5](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p0592r5.html), [P2452R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2452r0.html), [P2453R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2022/p2453r0.html), [P3185R0](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p3185r0.html), [P3482R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2025/p3482r1.html), and [P4099R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4099r1.pdf).
 
@@ -488,7 +488,7 @@ This design was built bottom-up in [Capy](https://github.com/cppalliance/capy) a
 - **Sender/receiver ([P2300R10](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2024/p2300r10.html)):** Strong for DAGs and heterogeneous compute; less suited to byte-oriented I/O coroutines because `task<T, E>` adds a second template parameter and lacks built-in frame-allocator propagation (see [P4007R4](https://isocpp.org/files/papers/P4007R4.pdf) and [P4014R3](https://isocpp.org/files/papers/P4014R3.pdf)). Notably, `exec::function` in stdexec ([NVIDIA/stdexec#2040](https://github.com/NVIDIA/stdexec/pull/2040)) independently adopted a `get_frame_allocator` query inspired by Capy's recycling allocator.
 - **[Boost.Asio](https://www.boost.org/doc/libs/release/doc/html/boost_asio.html) completion handlers:** Mature and widely deployed, but lacks standard frame-allocator propagation.
 - **Pure coroutine libraries (`cppcoro`, `libcoro`):** Simple, but mutually incompatible without a shared protocol.
-- **Do nothing:** Twenty years without a standard waist produced isolated ecosystems (Section 2).
+- **No shared protocol:** Twenty years without a common coroutine waist produced isolated ecosystems (Section 2).
 
 ### 11.2 Decision Record
 
@@ -513,18 +513,18 @@ This design was built bottom-up in [Capy](https://github.com/cppalliance/capy) a
 
 [P4125R1](https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2026/p4125r1.pdf) reports a derivatives exchange porting from Asio callbacks to coroutine-native I/O with this protocol.
 
-### 11.4 Post-Adoption Metrics and Retrospective
+### 11.4 Adoption Metrics and Retrospective
 
-Success criteria: at least two standard library implementations within two releases, at least three independent I/O libraries within five years, cross-library composition without glue code, and verified frame-allocator behavior across all major platforms. The authors commit to a retrospective at two releases or six years, whichever comes first.
+Observational criteria: at least three independent I/O libraries adopting the protocol within five years, cross-library composition without glue code, and verified frame-allocator behavior across GCC, Clang, and MSVC within two years. The authors commit to a public six-year retrospective.
 
 ### 11.5 Prediction Registry
 
 | # | Prediction | Criterion | Revisit |
 |---|---|---|---|
 | 1 | Sufficient for byte-oriented I/O | Database drivers, serial/device I/O, and RPC stacks succeed without protocol changes (file I/O and local-socket IPC validated in Corosio) | +3 years |
-| 2 | Out-of-band allocator stays within 10% | Benchmarks on libstdc++, libc++, MSVC STL | +2 releases |
+| 2 | Out-of-band allocator stays within 10% | Benchmarks on libstdc++, libc++, and MSVC STL | +2 years |
 | 3 | Two-call launch syntax is acceptable | >60% of surveyed developers find it transparent or acceptable | +3 years |
-| 4 | `executor_ref` vtable cost <5% of I/O | Representative microbenchmarks across platforms | +2 releases |
+| 4 | `executor_ref` vtable cost <5% of I/O | Representative microbenchmarks across platforms | +2 years |
 | 5 | Single-parameter `task<T>` suffices | No widely adopted library needs a second template parameter | +5 years |
 | 6 | Ecosystem adoption | >=3 independent libraries declare _ContextAwaitable_ conformance | +5 years |
 
@@ -822,7 +822,7 @@ Vinnie Falco is President of The C++ Alliance, which funds GCC and Clang compile
 
 The authors believe coroutine-native I/O is a practical foundation for networking in C++ and have a professional interest in the adoption of Boost.Capy and Boost.Corosio. Coroutine-native I/O and `std::execution` are complementary; each serves the domain where its design choices pay off.
 
-One limitation of this paper is that implementation experience and measurements come from Boost.Capy and Boost.Corosio rather than a shipping standard-library implementation, and the post-adoption predictions in Section 11 remain unmeasured until multi-vendor adoption occurs.
+One limitation of this paper is that implementation experience and measurements come from Boost.Capy and Boost.Corosio rather than a shipping standard-library implementation, and the adoption predictions in Section 11 remain unmeasured until multi-library adoption occurs.
 
 This paper accompanies [P4003R4](https://isocpp.org/files/papers/P4003R4.pdf), [P4126R2](https://isocpp.org/files/papers/P4126R2.pdf), [P4240R0](https://isocpp.org/files/papers/P4240R0.pdf), [P4435R0](https://isocpp.org/files/papers/P4435R0.pdf), and [P4506R0](https://isocpp.org/files/papers/P4506R0.pdf).
 

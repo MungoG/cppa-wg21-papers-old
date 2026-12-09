@@ -12,7 +12,7 @@ reply-to:
 
 Sixteen papers put C++ async and allocator designs to the test in real compilers and real codebases, shipping faster coroutines, zero-allocation socket bridges, and clear lessons from the October C++26 ISO ballot.
 
-This paper summarizes 16 papers published in the December 2026 mailing. It is a reading guide: an executive summary that identifies the logical series within the collection, describes what each series delivers, and provides individual summaries of every paper. It asks for nothing.
+This paper summarizes 16 papers published in the December 2026 mailing. It is a reading guide: an executive summary that identifies the logical series within the collection, describes what each series delivers, and provides individual summaries of every paper.
 
 ## Revision History
 
@@ -137,7 +137,7 @@ Validating async capabilities at `co_await` boundaries instead of baking environ
 
 Today, any C++20 sender pipeline or callback wrapper that waits on an awaitable must heap-allocate an extra trampoline coroutine frame just to hold a resumable handle. Earlier attempts to fake coroutine frame layouts in user code broke under Clang optimizations, ARM64 pointer authentication, and 32-bit x86 calling conventions.
 
-This paper proposes a tiny, opaque continuation base class in `<coroutine>` that lets senders and callbacks bind directly to awaitables while leaving internal frame layouts completely under compiler control. Prototyped in Boost.Capy across GCC, Clang, and MSVC, it drives real sockets and legacy Bloomberg callbacks with zero trampoline allocations while keeping C++17 files free of coroutine headers.
+This paper describes a tiny, opaque continuation base class in `<coroutine>` that lets senders and callbacks bind directly to awaitables while leaving internal frame layouts completely under compiler control. Prototyped in Boost.Capy across GCC, Clang, and MSVC, it drives real sockets and legacy Bloomberg callbacks with zero trampoline allocations while keeping C++17 files free of coroutine headers.
 
 C++ gains zero-allocation interoperability between coroutines, senders, and callbacks without risking fragile compiler ABI hacks.
 
@@ -246,5 +246,3 @@ One limitation of this guide is that it summarizes pre-mailing December 2026 dra
 Methodology: Source paper front matter, metrics, and cross-references were inspected directly from the sixteen December 2026 drafts on December 8, 2026.
 
 The author used machine-assisted drafting to generate the individual paper summaries, compile the aggregate executive summary, verify citations, and tighten prose.
-
-This paper asks for nothing.
