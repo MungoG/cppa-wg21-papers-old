@@ -249,7 +249,7 @@ struct combined_t { int ok = 1; };
 struct record_t { int id = 0; int score = 0; };
 struct batch_t { int id = 0; };
 struct conn_t { int fd = 0; };
-struct key_t { int k = 1; };
+struct data_key_t { int k = 1; };
 struct url {};
 struct response_t {
     std::string body() const { return "payload"; }
@@ -483,7 +483,7 @@ inline int apply_filter(int x) { return x * 2; }
 
 inline auto process_batch(batch_t) { return just(); }
 inline auto handle_connection(conn_t&) { return just(); }
-inline auto fetch_data(key_t k) { return just(k.k * 21); }
+inline auto fetch_data(data_key_t k) { return just(k.k * 21); }
 
 inline int process(int d) { return d * 2; }
 inline void process(buffer_t) {}
@@ -1178,7 +1178,7 @@ int check() {
 void run() {
     batch_t a{1}, b{2};
     std::vector<conn_t> accepted_connections{{10}, {11}, {12}};
-    key_t key{2};
+    data_key_t key{2};
 
     // 10.1 associate
     {
